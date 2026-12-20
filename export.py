@@ -286,13 +286,9 @@ DEVICE_COLUMNS = (
     ("تاريخ الشراء", 13),
     ("الموظف", 22),
     ("الإدارة", 18),
-    ("تاريخ التسليم", 13),
-    ("حالة التسليم", 14),
     ("الموقع", 16),
     ("اسم الجهاز في الشبكة", 20),
     ("آخر تقرير من الجهاز", 18),
-    ("أضيف في", 18),
-    ("آخر تعديل", 18),
 )
 
 # The storage sheet reads disk by disk: a row for the physical disk with its own
@@ -358,13 +354,9 @@ def _row(asset):
         asset["purchase_date"],
         asset["employee_name"],
         asset["department"],
-        asset["delivered_at"],
-        asset["handover_label"],
         asset["location"],
         asset["hostname"],
         asset["last_report_at"],
-        asset["created_at"],
-        asset["updated_at"],
     ]
 
 
