@@ -530,3 +530,12 @@ textarea.form-control { line-height: 1.6; }
 
 .brand-current { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
 .brand-current img { max-height: 56px; max-width: 180px; width: auto; object-fit: contain; }
+
+/* ------------------------------------------------- new-ticket badge + alerts */
+.nav-badge {
+  margin-inline-start: auto;
+  min-width: 20px; padding: 1px 6px;
+  border-radius: 999px; background: #d92d20; color: #fff;
+  font-size: .72rem; font-weight: 700; text-align: center; line-height: 1.5;
+}
+.stat-card.warn .stat-value { color: #b54708; }
