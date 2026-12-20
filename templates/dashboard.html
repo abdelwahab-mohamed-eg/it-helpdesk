@@ -23,6 +23,16 @@
     <span class="stat-value">{{ totals['assets_total'] }}</span>
     <span class="stat-foot">{{ assets_by_status.get('in_use', 0) }} جهاز قيد الاستخدام</span>
   </div>
+  <div class="stat-card {% if totals['assets_in_repair'] %}warn{% endif %}">
+    <span class="stat-label">أجهزة في الصيانة</span>
+    <span class="stat-value">{{ totals['assets_in_repair'] }}</span>
+    <span class="stat-foot">جهاز خارج الخدمة دلوقتي</span>
+  </div>
+  <div class="stat-card {% if totals['assets_not_handed'] %}warn{% endif %}">
+    <span class="stat-label">عهد لم تُسلَّم</span>
+    <span class="stat-value">{{ totals['assets_not_handed'] }}</span>
+    <span class="stat-foot">جهاز مسند ولسه مفيش إقرار استلام</span>
+  </div>
   <div class="stat-card">
     <span class="stat-label">الموظفون</span>
     <span class="stat-value">{{ totals['employees_total'] }}</span>

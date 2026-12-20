@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}الإشعارات{% endblock %}
+{% block heading %}إشعارات التذاكر الجديدة{% endblock %}
+{% block subheading %}رسالة على تيليجرام أول ما موظف يفتح تذكرة من صفحة الطلبات{% endblock %}
+
+{% block content %}
+<div class="panel form-panel">
+  <h2 class="section-title">الحالة</h2>
+  <p class="description">
+    {% if alerts.enabled and ready %}
+      <span class="badge as-in_use">شغال</span> أول ما تذكرة جديدة تيجي من صفحة الطلبات، هتوصلك رسالة على تيليجرام.
+    {% elif ready %}
+      <span class="badge as-in_stock">متوقف</span> البيانات محفوظة بس التنبيه مقفول. فعّل الخيار تحت واضغط حفظ.
+    {% else %}
+      <span class="badge as-retired">مش مظبوط</span> التنبيهات مش هتشتغل غير لما تحط توكن البوت ومعرّف المحادثة.
+      التذاكر بتتسجل عادي من غير رسالة، ومفيش حاجة بتتعطل.
+    {% endif %}
+  </p>
+</div>
+
+<div class="panel form-panel">
+  <h2 class="section-title">الإعداد</h2>
+  <p class="description">
+    محتاج حاجتين من تيليجرام: توكن البوت، ومعرّف المحادثة اللي هيوصلك فيها.
+    البيانات دي بتتخزن على السيرفر بتاعك في قاعدة البيانات، مش جزء من كود المشروع.
+  </p>
+
+  <form method="post" action="{{ url_for('notification_settings') }}">
+    <div class="form-grid">
+      <div>
+        <label class="form-label" for="token">توكن البوت</label>
+        <input class="form-control" type="password" id="token" name="token" autocomplete="off"
+               placeholder="{% if alerts.token_hint %}{{ alerts.token_hint }} — سيبه فاضي لو مش عايز تغيّره{% else %}123456789:AA...{% endif %}">
+        <p class="form-hint">
+          من <span class="mono">@BotFather</span> في تيليجرام: <span class="mono">/newbot</span> وبعدها هيبعتلك التوكن.
+          التوكن مش بيظهر تاني بعد الحفظ.
+        </p>
+      </div>
+      <div>
+        <label class="form-label" for="chat">معرّف المحادثة (chat id)</label>
+        <input class="form-control" type="text" id="chat" name="chat" value="{{ alerts.chat }}"
+               placeholder="123456789" dir="ltr">
+        <p class="form-hint">
+          ابدأ محادثة مع البوت وابعتله أي رسالة، وبعدها افتح
+          <span class="mono" dir="ltr">api.telegram.org/bot&lt;TOKEN&gt;/getUpdates</span>
+          وهتلاقي <span class="mono" dir="ltr">chat.id</span> جواها.
+        </p>
+      </div>
+    </div>
+
+    <label class="form-check">
+      <input class="form-check-input" type="checkbox" name="enabled" value="1" {% if alerts.enabled %}checked{% endif %}>
+      <span class="form-check-label">شغّل التنبيهات</span>
+    </label>
+
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit" name="action" value="save">حفظ</button>
+      <button class="btn btn-light" type="submit" name="action" value="test">أرسل رسالة تجريبية</button>
+    </div>
+  </form>
+</div>
+
+<div class="panel form-panel">
+  <h2 class="section-title">إيه اللي بيتبعت؟</h2>
+  <p class="description">رسالة قصيرة فيها رقم التذكرة وموضوعها، واسم الموظف وقسمه، والجهاز لو كتبه، ووقت الاستحقاق.</p>
+  <div class="alert alert-light mono" dir="rtl" style="white-space: pre-line; line-height: 1.9">🎫 تذكرة جديدة من صفحة الطلبات
+HD-1050 · الطابعة لا تعمل
+من: منى إبراهيم — الموارد البشرية
+الجهاز: PC-022
+الاستحقاق: 2026-12-21 10:00</div>
+</div>
+
+<div class="panel form-panel">
+  <h2 class="section-title">لو عايز تقفلها</h2>
+  <p class="description">شيل علامة «شغّل التنبيهات» واحفظ، أو امسح البيانات خالص.</p>
+  <form method="post" action="{{ url_for('notification_settings') }}">
+    <input type="hidden" name="action" value="clear">
+    <div class="form-actions">
+      <button class="btn btn-light" type="submit">امسح بيانات التنبيهات</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
