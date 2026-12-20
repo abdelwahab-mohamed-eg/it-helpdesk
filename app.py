@@ -38,6 +38,7 @@ from werkzeug.security import check_password_hash
 
 import branding
 import db
+import notify
 import employee_import
 import export
 import settings
@@ -997,6 +998,20 @@ def create_app():
         conn.commit()
         remember_request(ip)
         app.logger.info("Public request %s created from %s", ref, ip)
+        # Tell whoever is on duty. Best effort: an unconfigured or broken
+        # channel must never cost the employee their ticket.
+        notify.notify_new_request(
+            conn,
+            {
+                "ref": ref,
+                "subject": subject_from(description),
+                "name": full_name,
+                "department": department,
+                "device": device,
+                "due": sla_due.strftime("%Y-%m-%d %H:%M"),
+            },
+            logger=app.logger,
+        )
         return render_template("request_done.html", ref=ref, limited=False)
 
     # --------------------------------------------------- asset agent (no login)
@@ -1320,7 +1335,11 @@ def create_app():
             SELECT (SELECT COUNT(*) FROM tickets)            AS tickets_total,
                    (SELECT COUNT(*) FROM tickets WHERE status IN ('resolved', 'closed')) AS tickets_closed,
                    (SELECT COUNT(*) FROM assets)             AS assets_total,
-                   (SELECT COUNT(*) FROM employees)          AS employees_total
+                   (SELECT COUNT(*) FROM employees)          AS employees_total,
+                   (SELECT COUNT(*) FROM assets WHERE status = 'repair') AS assets_in_repair,
+                   (SELECT COUNT(*) FROM assets
+                     WHERE employee_id IS NOT NULL
+                       AND COALESCE(handover_state, 'not_received') <> 'received') AS assets_not_handed
             """
         ).fetchone()
 
@@ -2248,11 +2267,18 @@ def create_app():
     # ------------------------------------------------------- report branding
     @app.context_processor
     def inject_brand():
-        """The logo and the two signature lines, for every template that prints."""
+        """The report branding, and the count behind the tickets badge."""
+        context = {"brand": branding.empty(), "new_tickets_count": 0}
         try:
-            return {"brand": branding.get(db.get_db(), app.config["DATABASE"])}
+            conn = db.get_db()
+            context["brand"] = branding.get(conn, app.config["DATABASE"])
+            if g.user is not None:
+                context["new_tickets_count"] = conn.execute(
+                    "SELECT COUNT(*) AS n FROM tickets WHERE status = 'new'"
+                ).fetchone()["n"]
         except Exception:
-            return {"brand": branding.empty()}
+            pass
+        return context
 
     @app.route("/settings/reports", methods=("GET", "POST"))
     @admin_required
@@ -2287,6 +2313,43 @@ def create_app():
             brand=branding.get(conn, database),
             max_kb=branding.MAX_BYTES // 1024,
             now_date=now().strftime("%Y-%m-%d"),
+        )
+
+    @app.route("/settings/notifications", methods=("GET", "POST"))
+    @admin_required
+    def notification_settings():
+        """Where the new-request alert is switched on, on this server only."""
+        conn = db.get_db()
+        if request.method == "POST":
+            action = (request.form.get("action") or "save").strip()
+            if action == "clear":
+                notify.clear(conn)
+                flash("اتشالت بيانات التنبيهات. الطلبات هتتسجل عادي من غير رسالة", "success")
+                return redirect(url_for("notification_settings"))
+            if action == "test":
+                info = notify.get(conn)
+                if not notify.configured(info):
+                    flash("اكتب توكن البوت ومعرّف المحادثة الأول", "danger")
+                else:
+                    ok, detail = notify.send(
+                        info["token"], info["chat"], "تجربة من نظام الدعم الفني ✅"
+                    )
+                    flash(detail if ok else f"الإرسال فشل: {detail}", "success" if ok else "danger")
+                return redirect(url_for("notification_settings"))
+
+            notify.save(
+                conn,
+                request.form.get("token"),
+                request.form.get("chat"),
+                bool(request.form.get("enabled")),
+            )
+            flash("تم الحفظ", "success")
+            return redirect(url_for("notification_settings"))
+
+        return render_template(
+            "notification_settings.html",
+            alerts=notify.get(conn),
+            ready=notify.configured(notify.get(conn)),
         )
 
     @app.route("/branding/logo")

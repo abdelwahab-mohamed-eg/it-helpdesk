@@ -33,8 +33,11 @@ no external services. Arabic first below, [English section](#english) after it.
   كاملة من Excel أو CSV، بمعاينة قبل أي حفظ.
 - **بحث الموظف** — أي مكان تختار فيه موظف بقى خانة بحث بالاسم أو القسم، وتشتغل
   بالكيبورد.
-- **لوحة متابعة** — التذاكر حسب الحالة والأولوية، الأجهزة حسب الحالة، شغل كل فني،
-  المتأخر عن SLA، وآخر التحديثات.
+- **لوحة متابعة** — فوق خالص أرقام سريعة: تذاكر مفتوحة، متأخرة عن SLA، أجهزة في
+  الصيانة، وعهد لسه متسلّمتش. وتحتها التذاكر حسب الحالة والأولوية، الأجهزة حسب
+  الحالة، شغل كل فني، المتأخر عن SLA، وآخر التحديثات.
+- **تنبيه تذكرة جديدة** — أول ما موظف يفتح تذكرة من صفحة الطلبات، بيظهر رقم أحمر
+  جنب «التذاكر» في القائمة، ولو ظبطت بوت تيليجرام بيوصلك تنبيه على موبايلك كمان.
 - **صلاحيتين** — `admin` لإدارة الأجهزة والموظفين، و`technician` للتذاكر.
 
 ### المتطلبات
@@ -113,6 +116,25 @@ docker compose logs helpdesk | grep -A2 "Admin account"
 `branding` جنب قاعدة البيانات. مش جزء من كود المشروع ومش بيتنقل مع أي نسخة منه،
 فأي حد بينزّل المشروع من GitHub بيطلّع التقارير بالشكل الافتراضي من غير لوجو ولا اسم.
 وقت النسخ الاحتياطي، خد بالك إن مجلد `branding` لازم يروح مع قاعدة البيانات.
+
+### تنبيه التذاكر الجديدة
+
+في القائمة الجانبية **الإشعارات** (للأدمن بس). التنبيه بيتبعت على تيليجرام،
+ومحتاج حاجتين بس:
+
+1. **توكن البوت** — من <span class="mono">@BotFather</span> في تيليجرام: `/newbot`،
+   وهياخد منك اسم، وبعدها بيبعتلك التوكن.
+2. **معرّف المحادثة (chat id)** — ابعت للبوت أي رسالة، وبعدها افتح
+   `api.telegram.org/bot<TOKEN>/getUpdates` وهتلاقي `chat.id`.
+3. علّم على «شغّل التنبيهات» واضغط حفظ، وبعدها «أرسل رسالة تجريبية» للتأكد.
+
+الرسالة فيها رقم التذكرة وموضوعها، واسم الموظف وقسمه، والجهاز، ووقت الاستحقاق.
+لو البيانات مش مظبوطة أو النت مقطوع عن السيرفر، مفيش حاجة بتتعطل: التذكرة بتتسجل
+عادي والتنبيه بيتبعت لما تظبطه. البيانات بتتخزن في قاعدة البيانات على سيرفرك،
+والتوكن مش بيظهر تاني بعد الحفظ.
+
+السيرفر لازم يقدر يخرج على `api.telegram.org` بورت 443 عشان التنبيه يشتغل؛
+باقي النظام مش محتاج إنترنت.
 
 ### الصور
 
@@ -354,7 +376,27 @@ The hardware block is on the asset page (`/assets/<id>`), which the asset list
 links to, and it also shows the last report time so a machine that stopped
 reporting is easy to spot.
 
-#### Report branding (logo and signature)
+#### New-ticket alert
+
+**الإشعارات** in the sidebar (admin only) sends a Telegram message when a ticket
+arrives from the public request page, and a red count appears next to «التذاكر»
+in the sidebar for everyone signed in.
+
+Two values, both pasted into that page: the bot token from
+[@BotFather](https://t.me/BotFather) (`/newbot`), and the chat id (send the bot
+a message, then read `chat.id` from
+`api.telegram.org/bot<TOKEN>/getUpdates`). Tick «شغّل التنبيهات», save, then use
+«أرسل رسالة تجريبية» to check it.
+
+The message carries the ticket reference, its subject, the employee and
+department, the device and the due time. With nothing configured, or with the
+server unable to reach `api.telegram.org`, nothing is sent and nothing breaks:
+the ticket is still stored, and the alert is best effort in a background thread
+so the request page never waits. The token lives in the database on the server
+and is never printed back into a page. The rest of the app needs no internet;
+only this alert does.
+
+### Report branding (logo and signature)
 
 The handover receipt, the device register and the disks report print a company
 logo and a signature line. Both are set on the server, from **إعدادات التقارير**
@@ -541,6 +583,7 @@ import_csv.py              CSV import for employees and assets
 employee_import.py         Staff list import: template, .xlsx/.csv reader, preview
 export.py                  Excel writer for the device register (stdlib zip + XML)
 branding.py                report logo + signature line (stored on the server, never in git)
+notify.py                  Telegram alert for a new public request (off until configured)
 import_glpi.py             GLPI export importer (users, assets, tickets)
 backup_db.py               timestamped backups, keeps the newest 30
 seed.py                    demo data generator
@@ -573,7 +616,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-209 tests: login and role checks, ticket creation and its SLA deadline, the
+229 tests: login and role checks, ticket creation and its SLA deadline, the
 comment → close flow, asset creation and assignment, list filters, the public
 request page (employee matching, unknown names, honeypot, per-address limit, the
 additive schema migration), the production scripts (empty database, admin
