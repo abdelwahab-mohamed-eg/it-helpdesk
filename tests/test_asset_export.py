@@ -183,12 +183,14 @@ def test_device_sheet_carries_every_field_the_app_holds(admin):
         "تاريخ الشراء",
         "الموظف",
         "الإدارة",
-        "تاريخ التسليم",
-        "حالة التسليم",
-        "أضيف في",
-        "آخر تعديل",
+        "الموقع",
+        "آخر تقرير من الجهاز",
     ):
         assert header in DEVICE_HEADERS
+    # The three columns he asked to drop: the handover pair, the creation date
+    # and the last edit. The values still live in the app, just not in the sheet.
+    for header in ("تاريخ التسليم", "حالة التسليم", "أضيف في", "آخر تعديل"):
+        assert header not in DEVICE_HEADERS
 
 
 def test_one_row_per_device(admin, app):
