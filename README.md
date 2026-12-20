@@ -99,6 +99,21 @@ docker compose logs helpdesk | grep -A2 "Admin account"
 الملف بييجي بعنوان سيرفر مبدئي (`YOUR-SERVER`) وتوكن فاضي، لازم تظبطهم قبل
 التوزيع. الدليل المصور: [`deploy/agent/asset-report-guide-ar.pdf`](deploy/agent/asset-report-guide-ar.pdf).
 
+### اللوجو والاسم على التقارير
+
+إقرار العهدة وتقرير الأجهزة وتقرير الهاردات بيطلعوا بلوجو الشركة واسم المسؤول،
+وبيتظبطوا من صفحة **إعدادات التقارير** (للأدمن بس) في القائمة الجانبية:
+
+- ارفع اللوجو (PNG أو JPG أو GIF أو WebP أو SVG، وأقصى حجم 512 كيلوبايت).
+  الأبعاد بتتحفظ زي ما هي، فالصورة مش بتتمط.
+- اكتب الاسم اللي يطلع في آخر التقرير («أعدّه: …») وسطر اختياري تحته.
+- في الصفحة معاينة لشكل الهيدر قبل الحفظ، وزرار لشيل اللوجو.
+
+اللوجو والاسم بيتخزنوا على السيرفر بس: الاسم في قاعدة البيانات، والصورة في مجلد
+`branding` جنب قاعدة البيانات. مش جزء من كود المشروع ومش بيتنقل مع أي نسخة منه،
+فأي حد بينزّل المشروع من GitHub بيطلّع التقارير بالشكل الافتراضي من غير لوجو ولا اسم.
+وقت النسخ الاحتياطي، خد بالك إن مجلد `branding` لازم يروح مع قاعدة البيانات.
+
 ### الصور
 
 | تسجيل الدخول | التذاكر |
@@ -339,7 +354,24 @@ The hardware block is on the asset page (`/assets/<id>`), which the asset list
 links to, and it also shows the last report time so a machine that stopped
 reporting is easy to spot.
 
-#### Handing a device over (إقرار عهدة)
+#### Report branding (logo and signature)
+
+The handover receipt, the device register and the disks report print a company
+logo and a signature line. Both are set on the server, from **إعدادات التقارير**
+in the sidebar (admin only):
+
+- Upload a logo (PNG, JPG, GIF, WebP or SVG, up to 512 KB). Its aspect ratio is
+  kept, so a wide or a tall mark never stretches.
+- Type the name printed at the foot of the report ("أعدّه: …") and an optional
+  line under it.
+- The page previews the header before you save, and the logo can be removed.
+
+Nothing about a particular workplace is in this repository: the two lines live
+in the database and the image in a `branding` folder beside the database file,
+which git ignores. A fresh clone prints the plain default header with no logo
+and no name. When you back up, copy the `branding` folder with the database.
+
+### Handing a device over (إقرار عهدة)
 
 Each device page (`/assets/<id>`) shows the employee it belongs to, the delivery
 date and the handover state (`مستلم` / `لم يتم التسليم`). An admin picks the
@@ -508,6 +540,7 @@ manage_agent_token.py      print or rotate the asset agent's token
 import_csv.py              CSV import for employees and assets
 employee_import.py         Staff list import: template, .xlsx/.csv reader, preview
 export.py                  Excel writer for the device register (stdlib zip + XML)
+branding.py                report logo + signature line (stored on the server, never in git)
 import_glpi.py             GLPI export importer (users, assets, tickets)
 backup_db.py               timestamped backups, keeps the newest 30
 seed.py                    demo data generator
@@ -540,7 +573,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-196 tests: login and role checks, ticket creation and its SLA deadline, the
+209 tests: login and role checks, ticket creation and its SLA deadline, the
 comment → close flow, asset creation and assignment, list filters, the public
 request page (employee matching, unknown names, honeypot, per-address limit, the
 additive schema migration), the production scripts (empty database, admin

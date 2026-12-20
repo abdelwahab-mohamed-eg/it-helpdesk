@@ -498,3 +498,35 @@ textarea.form-control { line-height: 1.6; }
 .picker-department { color: var(--muted); font-size: .78rem; white-space: nowrap; }
 .picker-empty { padding: 10px; color: var(--muted); font-size: .85rem; text-align: center; }
 .picker-hint { margin: 6px 0 0; color: #b32318; font-size: .78rem; }
+
+/* ------------------------------------------------ report branding settings */
+.form-hint { color: #667085; font-size: .8rem; margin: 6px 0 0; line-height: 1.6; }
+
+.brand-preview {
+  border: 1px solid #e4e9f4; border-radius: 12px; background: #fff;
+  padding: 14px 16px; margin: 12px 0 20px;
+}
+.brand-preview-head {
+  display: flex; align-items: center; gap: 12px;
+  border-bottom: 3px solid #1f3a5f; padding-bottom: 8px;
+}
+.brand-preview-logo { max-height: 42px; max-width: 140px; width: auto; height: auto; object-fit: contain; }
+.brand-preview-mark {
+  width: 38px; height: 38px; border-radius: 9px; background: #0d1526; color: #fff;
+  display: grid; place-items: center; font-weight: 700; font-size: 12pt; flex: 0 0 auto;
+}
+.brand-preview-head strong { display: block; font-size: 1.05rem; }
+.brand-preview-head small { color: #667085; font-size: .8rem; }
+.brand-preview-stamp {
+  margin-inline-start: auto; text-align: left; color: #5b6b85; font-size: .78rem;
+}
+.brand-preview-stamp small { display: block; }
+.brand-preview-stamp strong { color: #16233b; font-size: .82rem; }
+.brand-preview-foot {
+  display: flex; gap: 12px; padding-top: 6px; margin-top: 8px;
+  color: #7b8aa3; font-size: .78rem;
+}
+.brand-preview-foot span:last-child { margin-inline-start: auto; }
+
+.brand-current { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.brand-current img { max-height: 56px; max-width: 180px; width: auto; object-fit: contain; }

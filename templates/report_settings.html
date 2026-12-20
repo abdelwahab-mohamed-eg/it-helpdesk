@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}إعدادات التقارير{% endblock %}
+{% block heading %}إعدادات التقارير{% endblock %}
+{% block subheading %}اللوجو والاسم اللي بيطلعوا على إقرار العهدة وتقرير الأجهزة والهاردات{% endblock %}
+
+{% block content %}
+<div class="panel form-panel">
+  <h2 class="section-title">شكل الهيدر</h2>
+  <p class="description">
+    ده شكل أول التقرير بعد الحفظ. اللوجو بيطلع على اليمين وجنبه عنوان التقرير،
+    والاسم سطر صغير تحت مع تاريخ الطباعة.
+  </p>
+
+  <div class="brand-preview">
+    <div class="brand-preview-head">
+      {% if brand.logo %}
+        <img class="brand-preview-logo" src="{{ url_for('branding_logo') }}" alt="">
+      {% else %}
+        <span class="brand-preview-mark">IT</span>
+      {% endif %}
+      <div>
+        <strong>تقرير الأجهزة والعهد</strong>
+        <small>كل الأجهزة (بدون فلتر) — 45 جهاز</small>
+      </div>
+      <span class="brand-preview-stamp">
+        <small>تاريخ التقرير</small>
+        <strong><bdi dir="ltr">{{ now_date }}</bdi></strong>
+      </span>
+    </div>
+    <div class="brand-preview-foot">
+      <span>
+        {% if brand.name %}أعدّه: {{ brand.name }}{% if brand.title %} — {{ brand.title }}{% endif %}
+        {% else %}نظام الدعم الفني وإدارة العهد{% endif %}
+      </span>
+      <span>IT Helpdesk · <bdi dir="ltr">{{ now_date }}</bdi></span>
+    </div>
+  </div>
+
+  <form method="post" action="{{ url_for('report_settings') }}" enctype="multipart/form-data">
+    <div class="form-grid">
+      <div>
+        <label class="form-label" for="logo">اللوجو</label>
+        <input class="form-control" type="file" id="logo" name="logo"
+               accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml">
+        <p class="form-hint">
+          صورة بخلفية شفافة أفضل. المسموح: PNG أو JPG أو GIF أو WebP أو SVG،
+          وأقصى حجم {{ max_kb }} كيلوبايت. الأبعاد بتتحفظ زي ما هي، فالصورة مش بتتمط.
+        </p>
+      </div>
+      <div>
+        <label class="form-label" for="report_name">الاسم على التقرير</label>
+        <input class="form-control" type="text" id="report_name" name="report_name"
+               value="{{ brand.name }}" maxlength="120" placeholder="مثال: م. محمد أحمد">
+        <p class="form-hint">سطر صغير في آخر التقرير جنب تاريخ الطباعة. سيبه فاضي لو مش عايزه.</p>
+      </div>
+      <div>
+        <label class="form-label" for="report_title">سطر تحت الاسم (اختياري)</label>
+        <input class="form-control" type="text" id="report_title" name="report_title"
+               value="{{ brand.title }}" maxlength="120" placeholder="مثال: مسؤول الدعم الفني">
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">حفظ</button>
+      <a class="btn btn-light" href="{{ url_for('assets') }}">رجوع للأجهزة</a>
+    </div>
+  </form>
+</div>
+
+{% if brand.logo %}
+<div class="panel form-panel">
+  <h2 class="section-title">اللوجو الحالي</h2>
+  <div class="brand-current">
+    <img src="{{ url_for('branding_logo') }}" alt="">
+    <span class="form-hint">{{ brand.logo_name }}</span>
+  </div>
+  <form method="post" action="{{ url_for('report_settings') }}">
+    <input type="hidden" name="action" value="remove-logo">
+    <div class="form-actions">
+      <button class="btn btn-light" type="submit">شيل اللوجو</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+<div class="panel form-panel">
+  <h2 class="section-title">البيانات دي بتتخزن فين؟</h2>
+  <p class="description">
+    اللوجو والاسم بيتخزنوا على السيرفر بتاعك بس: الاسم في قاعدة البيانات، والصورة في
+    مجلد <span class="mono">branding</span> جنب قاعدة البيانات. مش جزء من كود المشروع،
+    ومش بيتنقل مع أي نسخة من الكود، فأي حد بينزّل المشروع بيطلّع التقارير بالشكل الافتراضي
+    من غير لوجو ولا اسم.
+  </p>
+</div>
+{% endblock %}

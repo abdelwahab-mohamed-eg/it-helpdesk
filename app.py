@@ -36,6 +36,7 @@ from flask import (
 )
 from werkzeug.security import check_password_hash
 
+import branding
 import db
 import employee_import
 import export
@@ -2243,6 +2244,62 @@ def create_app():
     @app.errorhandler(404)
     def not_found(error):
         return render_template("error.html", code=404, message="الصفحة غير موجودة"), 404
+
+    # ------------------------------------------------------- report branding
+    @app.context_processor
+    def inject_brand():
+        """The logo and the two signature lines, for every template that prints."""
+        try:
+            return {"brand": branding.get(db.get_db(), app.config["DATABASE"])}
+        except Exception:
+            return {"brand": branding.empty()}
+
+    @app.route("/settings/reports", methods=("GET", "POST"))
+    @admin_required
+    def report_settings():
+        """Where the logo and the report signature are set, on this server only."""
+        conn = db.get_db()
+        database = app.config["DATABASE"]
+        if request.method == "POST":
+            action = (request.form.get("action") or "save").strip()
+            if action == "remove-logo":
+                branding.remove_logo(conn, database)
+                flash("اتشال اللوجو، والتقارير رجعت للشكل الافتراضي", "success")
+                return redirect(url_for("report_settings"))
+
+            branding.save_text(
+                conn, request.form.get("report_name"), request.form.get("report_title")
+            )
+            upload = request.files.get("logo")
+            error = None
+            if upload is not None and upload.filename:
+                error = branding.save_logo(
+                    conn, database, upload.read(branding.MAX_BYTES + 1)
+                )
+            if error:
+                flash(error, "danger")
+            else:
+                flash("تم الحفظ. التقارير هتطلع بالبيانات دي من المرة الجاية", "success")
+            return redirect(url_for("report_settings"))
+
+        return render_template(
+            "report_settings.html",
+            brand=branding.get(conn, database),
+            max_kb=branding.MAX_BYTES // 1024,
+            now_date=now().strftime("%Y-%m-%d"),
+        )
+
+    @app.route("/branding/logo")
+    def branding_logo():
+        """The configured logo. 404 when there is none, so nothing is cached wrongly."""
+        info = branding.get(db.get_db(), app.config["DATABASE"])
+        if not info["logo"]:
+            abort(404)
+        response = send_file(info["path"], mimetype=info["mime"], max_age=60)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if info["mime"] == "image/svg+xml":
+            response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'"
+        return response
 
     @app.route("/health")
     def health():

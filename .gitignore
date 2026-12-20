@@ -25,3 +25,6 @@ deploy/agent/*.local.bat
 *.db-wal
 *.db-shm
 *.xlsx
+
+# The report logo lives next to the database, never in the repository
+branding/
