@@ -175,25 +175,22 @@
   {% if devices %}
     <table class="rep">
       <colgroup>
-        <col style="width: 14mm">
-        <col style="width: 21mm">
-        <col style="width: 11mm">
-        <col style="width: 12mm">
+        <col style="width: 16mm">
+        <col style="width: 26mm">
         <col style="width: 13mm">
-        <col style="width: 17mm">
-        <col style="width: 14mm">
-        <col style="width: 14mm">
-        <col style="width: 9mm">
-        <col style="width: 12mm">
-        <col style="width: 14mm">
-        <col style="width: 12mm">
-        <col style="width: 14mm">
-        <col style="width: 12mm">
         <col style="width: 15mm">
+        <col style="width: 16mm">
+        <col style="width: 20mm">
+        <col style="width: 20mm">
         <col style="width: 18mm">
-        <col style="width: 15mm">
-        <col style="width: 15mm">
-        <col style="width: 15mm">
+        <col style="width: 11mm">
+        <col style="width: 16mm">
+        <col style="width: 18mm">
+        <col style="width: 16mm">
+        <col style="width: 16mm">
+        <col style="width: 14mm">
+        <col style="width: 17mm">
+        <col style="width: 26mm">
       </colgroup>
       <thead>
         <tr>
@@ -213,9 +210,6 @@
           <th>المستخدم الحالي</th>
           <th>تاريخ الشراء</th>
           <th>الموظف / الإدارة</th>
-          <th>تاريخ التسليم / الحالة</th>
-          <th>أضيف في</th>
-          <th>آخر تعديل</th>
         </tr>
       </thead>
       <tbody>
@@ -239,22 +233,6 @@
             <td>
               {{ d['employee_name'] or 'غير مسند' }}
               {% if d['department'] %}<span class="sub">{{ d['department'] }}</span>{% endif %}
-            </td>
-            <td>
-              {% if d['delivered_at'] %}<span class="mono d">{{ d['delivered_at'] }}</span>{% else %}<span class="mono">—</span>{% endif %}
-              <span class="sub">{{ d['handover_label'] }}</span>
-            </td>
-            <td>
-              {% if d['created_at'] %}
-                <span class="mono d">{{ d['created_at'][:10] }}</span>
-                <span class="sub mono">{{ d['created_at'][11:16] }}</span>
-              {% else %}—{% endif %}
-            </td>
-            <td>
-              {% if d['updated_at'] %}
-                <span class="mono d">{{ d['updated_at'][:10] }}</span>
-                <span class="sub mono">{{ d['updated_at'][11:16] }}</span>
-              {% else %}—{% endif %}
             </td>
           </tr>
         {% endfor %}
