@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}{{ ticket['ref'] }}{% endblock %}
+{% block heading %}{{ ticket['ref'] }} · {{ ticket['subject'] }}{% endblock %}
+{% block subheading %}أنشأها {{ ticket['requester_name'] or 'موظف محذوف' }}{% if ticket['source'] == 'portal' %} · من بوابة الطلبات{% endif %} · {{ ticket['created_at']|dt }}{% endblock %}
+{% block actions %}
+  <a class="btn btn-light" href="{{ url_for('tickets') }}">رجوع للتذاكر</a>
+{% endblock %}
+
+{% block content %}
+<div class="detail-grid">
+  <div class="detail-main">
+    <section class="panel">
+      <div class="ticket-flags">
+        <span class="badge st-{{ ticket['status'] }}">{{ TICKET_STATUSES[ticket['status']] }}</span>
+        <span class="badge pr-{{ ticket['priority'] }}">{{ PRIORITIES[ticket['priority']] }}</span>
+        <span class="badge cat">{{ CATEGORIES[ticket['category']] }}</span>
+        {% if ticket['status'] in ('resolved', 'closed') %}
+          <span class="badge sla-ok">مقفولة</span>
+        {% elif ticket['sla_due_at'] < stamp %}
+          <span class="badge sla-late">متأخرة {{ ticket['sla_due_at']|dur }}</span>
+        {% else %}
+          <span class="badge sla-ok">باقي {{ ticket['sla_due_at']|dur }} على الـ SLA</span>
+        {% endif %}
+      </div>
+      <h2 class="section-title">وصف المشكلة</h2>
+      <p class="description">{{ ticket['description'] }}</p>
+    </section>
+
+    <section class="panel">
+      <h2 class="section-title">التعليقات <span class="count-pill">{{ comments|length }}</span></h2>
+
+      <ul class="thread">
+        {% for c in comments %}
+          <li>
+            <div class="thread-head">
+              <span class="avatar sm">{{ c['author_name'][:1] }}</span>
+              <strong>{{ c['author_name'] }}</strong>
+              <span class="muted">{{ c['created_at']|dt }} · منذ {{ c['created_at']|dur }}</span>
+            </div>
+            <p class="thread-body">{{ c['body'] }}</p>
+          </li>
+        {% else %}
+          <li class="empty">مفيش تعليقات على التذكرة دي لسه.</li>
+        {% endfor %}
+      </ul>
+
+      <form method="post" action="{{ url_for('ticket_comment', ticket_id=ticket['id']) }}" class="comment-form">
+        <label class="form-label" for="body">إضافة تعليق</label>
+        <textarea class="form-control" id="body" name="body" rows="3" placeholder="اكتب تحديث أو رد للفريق…" required></textarea>
+        <button class="btn btn-primary mt-2" type="submit">إرسال</button>
+      </form>
+    </section>
+  </div>
+
+  <aside class="detail-side">
+    <section class="panel">
+      <h2 class="section-title">بيانات التذكرة</h2>
+      <dl class="meta-list">
+        <dt>مقدّم الطلب</dt>
+        <dd>
+          {% if ticket['requester_id'] %}
+            <a href="{{ url_for('employee_detail', employee_id=ticket['requester_id']) }}">{{ ticket['requester_name'] }}</a>
+            <small>{{ ticket['department'] }}</small>
+          {% elif ticket['reported_name'] %}
+            <strong>{{ ticket['reported_name'] }}</strong>
+            {% if ticket['reported_department'] %}<small>{{ ticket['reported_department'] }}</small>{% endif %}
+            <span class="badge src-portal">من البوابة · مش مسجّل في الموظفين</span>
+          {% else %}—{% endif %}
+        </dd>
+        {% if ticket['source'] == 'portal' and ticket['requester_id'] %}
+          <dt>المصدر</dt>
+          <dd><span class="badge src-portal">طلب من البوابة</span></dd>
+        {% endif %}
+        {% if ticket['contact_phone'] %}
+          <dt>الهاتف</dt>
+          <dd dir="ltr">{{ ticket['contact_phone'] }}</dd>
+        {% endif %}
+        {% if ticket['device_label'] %}
+          <dt>الجهاز / الأصل</dt>
+          <dd>{{ ticket['device_label'] }}</dd>
+        {% endif %}
+        <dt>الفني المسؤول</dt>
+        <dd>{{ ticket['technician_name'] or 'غير مسندة' }}</dd>
+        <dt>تاريخ الإنشاء</dt>
+        <dd>{{ ticket['created_at']|dt }}</dd>
+        <dt>آخر تحديث</dt>
+        <dd>{{ ticket['updated_at']|dt }}</dd>
+        <dt>استحقاق الـ SLA</dt>
+        <dd>{{ ticket['sla_due_at']|dt }}</dd>
+        {% if ticket['resolved_at'] %}
+          <dt>تم الحل</dt>
+          <dd>{{ ticket['resolved_at']|dt }}</dd>
+        {% endif %}
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2 class="section-title">تحديث التذكرة</h2>
+      <form method="post" action="{{ url_for('ticket_update', ticket_id=ticket['id']) }}">
+        <label class="form-label" for="status">الحالة</label>
+        <select class="form-select mb-3" id="status" name="status">
+          {% for key, label in TICKET_STATUSES.items() %}
+            <option value="{{ key }}" {% if ticket['status'] == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+
+        <label class="form-label" for="priority">الأولوية</label>
+        <select class="form-select mb-3" id="priority" name="priority">
+          {% for key, label in PRIORITIES.items() %}
+            <option value="{{ key }}" {% if ticket['priority'] == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+
+        <label class="form-label" for="technician_id">إسناد إلى</label>
+        <select class="form-select mb-3" id="technician_id" name="technician_id">
+          <option value="">بدون إسناد</option>
+          {% for tech in technicians %}
+            <option value="{{ tech['id'] }}" {% if ticket['technician_id'] == tech['id'] %}selected{% endif %}>{{ tech['full_name'] }}</option>
+          {% endfor %}
+        </select>
+
+        <button class="btn btn-dark w-100" type="submit">حفظ التغييرات</button>
+      </form>
+    </section>
+  </aside>
+</div>
+{% endblock %}

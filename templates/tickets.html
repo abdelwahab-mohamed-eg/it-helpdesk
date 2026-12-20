@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}التذاكر{% endblock %}
+{% block heading %}التذاكر{% endblock %}
+{% block subheading %}{{ tickets|length }} تذكرة مطابقة للفلتر الحالي{% endblock %}
+{% block actions %}
+  <a class="btn btn-primary" href="{{ url_for('ticket_new') }}">+ تذكرة جديدة</a>
+{% endblock %}
+
+{% block content %}
+<form class="filter-bar" method="get">
+  <input class="form-control" type="search" name="q" value="{{ q }}" placeholder="ابحث بالكود أو الموضوع أو اسم الموظف…">
+  <select class="form-select" name="status">
+    <option value="">كل الحالات</option>
+    {% for key, label in TICKET_STATUSES.items() %}
+      <option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select class="form-select" name="priority">
+    <option value="">كل الأولويات</option>
+    {% for key, label in PRIORITIES.items() %}
+      <option value="{{ key }}" {% if priority == key %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select class="form-select" name="technician">
+    <option value="">كل الفنيين</option>
+    <option value="unassigned" {% if technician == 'unassigned' %}selected{% endif %}>غير مسندة</option>
+    {% for tech in technicians %}
+      <option value="{{ tech['id'] }}" {% if technician == tech['id']|string %}selected{% endif %}>{{ tech['full_name'] }}</option>
+    {% endfor %}
+  </select>
+  <select class="form-select" name="sla">
+    <option value="">كل التذاكر</option>
+    <option value="breach" {% if sla == 'breach' %}selected{% endif %}>متأخرة عن الـ SLA</option>
+  </select>
+  <button class="btn btn-dark" type="submit">تطبيق</button>
+  <a class="btn btn-link" href="{{ url_for('tickets') }}">مسح</a>
+</form>
+
+<div class="panel flush">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th>الكود</th>
+          <th>الموضوع</th>
+          <th>التصنيف</th>
+          <th>مقدّم الطلب</th>
+          <th>الفني</th>
+          <th>الأولوية</th>
+          <th>الحالة</th>
+          <th>SLA</th>
+          <th>آخر تحديث</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in tickets %}
+          <tr>
+            <td><a class="tref" href="{{ url_for('ticket_detail', ticket_id=t['id']) }}">{{ t['ref'] }}</a></td>
+            <td class="subject-cell">{{ t['subject'] }}</td>
+            <td class="muted">{{ CATEGORIES[t['category']] }}</td>
+            <td>{{ t['requester_name'] or '—' }}</td>
+            <td>{{ t['technician_name'] or 'غير مسندة' }}</td>
+            <td><span class="badge pr-{{ t['priority'] }}">{{ PRIORITIES[t['priority']] }}</span></td>
+            <td><span class="badge st-{{ t['status'] }}">{{ TICKET_STATUSES[t['status']] }}</span></td>
+            <td class="nowrap">
+              {% if t['status'] in ('resolved', 'closed') %}
+                <span class="muted">—</span>
+              {% elif t['sla_due_at'] < stamp %}
+                <span class="badge sla-late">متأخرة {{ t['sla_due_at']|dur }}</span>
+              {% else %}
+                <span class="badge sla-ok">باقي {{ t['sla_due_at']|dur }}</span>
+              {% endif %}
+            </td>
+            <td class="muted nowrap">منذ {{ t['updated_at']|dur }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="9" class="empty">مفيش تذاكر مطابقة للفلتر.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

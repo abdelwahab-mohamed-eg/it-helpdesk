@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% set editing = employee is not none %}
+{% block title %}{{ 'تعديل موظف' if editing else 'موظف جديد' }}{% endblock %}
+{% block heading %}{{ 'تعديل موظف' if editing else 'موظف جديد' }}{% endblock %}
+
+{% block content %}
+<form class="panel form-panel" method="post">
+  <div class="form-grid">
+    <div>
+      <label class="form-label" for="full_name">الاسم بالكامل</label>
+      <input class="form-control" id="full_name" name="full_name" value="{{ form.get('full_name', '') }}" required>
+    </div>
+    <div>
+      <label class="form-label" for="department">القسم</label>
+      <input class="form-control" id="department" name="department" value="{{ form.get('department', '') }}" placeholder="تقنية المعلومات" required>
+    </div>
+    <div>
+      <label class="form-label" for="email">الإيميل</label>
+      <input class="form-control" id="email" name="email" type="email" value="{{ form.get('email', '') }}" placeholder="name@company.com">
+    </div>
+    <div>
+      <label class="form-label" for="phone">الهاتف</label>
+      <input class="form-control" id="phone" name="phone" value="{{ form.get('phone', '') }}" placeholder="01012345678">
+    </div>
+    <div>
+      <label class="form-label" for="employee_number">رقم الموظف</label>
+      <input class="form-control" id="employee_number" name="employee_number" value="{{ form.get('employee_number', '') }}" placeholder="EMP-0042">
+    </div>
+    <div>
+      <label class="form-label" for="job_title">المسمى الوظيفي</label>
+      <input class="form-control" id="job_title" name="job_title" value="{{ form.get('job_title', '') }}" placeholder="فني دعم">
+    </div>
+    <div>
+      <label class="form-label" for="branch">الفرع</label>
+      <input class="form-control" id="branch" name="branch" value="{{ form.get('branch', '') }}" placeholder="الفرع الرئيسي">
+    </div>
+  </div>
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">{{ 'حفظ التعديلات' if editing else 'إضافة الموظف' }}</button>
+    <a class="btn btn-light" href="{{ url_for('employees') }}">إلغاء</a>
+  </div>
+</form>
+{% endblock %}

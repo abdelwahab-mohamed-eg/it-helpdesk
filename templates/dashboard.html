@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}لوحة المتابعة{% endblock %}
+{% block heading %}لوحة المتابعة{% endblock %}
+{% block subheading %}نظرة سريعة على التذاكر والأجهزة والسيرفرات اللي محتاجة تدخّل{% endblock %}
+{% block actions %}
+  <a class="btn btn-primary" href="{{ url_for('ticket_new') }}">+ تذكرة جديدة</a>
+{% endblock %}
+
+{% block content %}
+<div class="stat-grid">
+  <div class="stat-card">
+    <span class="stat-label">تذاكر مفتوحة</span>
+    <span class="stat-value">{{ open_total }}</span>
+    <span class="stat-foot">من إجمالي {{ totals['tickets_total'] }} تذكرة</span>
+  </div>
+  <div class="stat-card {% if breaching %}danger{% endif %}">
+    <span class="stat-label">تجاوزت الـ SLA</span>
+    <span class="stat-value">{{ breaching|length }}</span>
+    <span class="stat-foot">تذاكر مفتوحة عدّت وقت الاستجابة</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">الأجهزة والعهد</span>
+    <span class="stat-value">{{ totals['assets_total'] }}</span>
+    <span class="stat-foot">{{ assets_by_status.get('in_use', 0) }} جهاز قيد الاستخدام</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">الموظفون</span>
+    <span class="stat-value">{{ totals['employees_total'] }}</span>
+    <span class="stat-foot">موظف مسجّل في النظام</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">تذاكر مغلقة</span>
+    <span class="stat-value">{{ totals['tickets_closed'] }}</span>
+    <span class="stat-foot">
+      {% if totals['tickets_total'] %}
+        {{ ((totals['tickets_closed'] / totals['tickets_total']) * 100)|round(0)|int }}% من الإجمالي
+      {% else %}—{% endif %}
+    </span>
+  </div>
+</div>
+
+<div class="panel-grid">
+  <section class="panel">
+    <h2>التذاكر المفتوحة حسب الحالة</h2>
+    <ul class="bar-list">
+      {% for key, label in TICKET_STATUSES.items() if key in OPEN_STATUSES %}
+        {% set value = by_status.get(key, 0) %}
+        <li>
+          <div class="bar-head">
+            <span class="badge st-{{ key }}">{{ label }}</span>
+            <strong>{{ value }}</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill st-{{ key }}" style="width: {{ (value / (open_total or 1) * 100)|round(1) }}%"></div>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>التذاكر المفتوحة حسب الأولوية</h2>
+    <ul class="bar-list">
+      {% for key, label in PRIORITIES.items() %}
+        {% set value = by_priority.get(key, 0) %}
+        <li>
+          <div class="bar-head">
+            <span class="badge pr-{{ key }}">{{ label }}</span>
+            <strong>{{ value }}</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill pr-{{ key }}" style="width: {{ (value / (max_priority or 1) * 100)|round(1) }}%"></div>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>الأجهزة حسب الحالة</h2>
+    <ul class="mini-grid">
+      {% for key, label in ASSET_STATUSES.items() %}
+        <li>
+          <span class="badge as-{{ key }}">{{ label }}</span>
+          <strong>{{ assets_by_status.get(key, 0) }}</strong>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>توزيع التذاكر على الفنيين</h2>
+    <table class="table table-sm mb-0">
+      <thead><tr><th>الفني</th><th>مفتوحة</th><th>الإجمالي</th></tr></thead>
+      <tbody>
+        {% for row in per_technician %}
+          <tr>
+            <td>{{ row['full_name'] }}</td>
+            <td><span class="count-pill">{{ row['open_count'] or 0 }}</span></td>
+            <td class="muted">{{ row['total_count'] }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<div class="panel-grid wide-left">
+  <section class="panel">
+    <h2>تذاكر تجاوزت الـ SLA <span class="count-pill danger">{{ breaching|length }}</span></h2>
+    {% if breaching %}
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead>
+            <tr><th>الكود</th><th>الموضوع</th><th>الفني</th><th class="d-none d-md-table-cell">الاستحقاق</th><th>التأخير</th></tr>
+          </thead>
+          <tbody>
+            {% for t in breaching %}
+              <tr>
+                <td><a class="tref" href="{{ url_for('ticket_detail', ticket_id=t['id']) }}">{{ t['ref'] }}</a></td>
+                <td>{{ t['subject'] }}</td>
+                <td>{{ t['technician_name'] or 'غير مسندة' }}</td>
+                <td class="muted d-none d-md-table-cell">{{ t['sla_due_at']|dt }}</td>
+                <td><span class="badge sla-late">متأخرة {{ t['sla_due_at']|dur }}</span></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty">مفيش تذاكر متأخرة. الوضع مستقر.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>آخر التحديثات</h2>
+    <ul class="activity">
+      {% for t in recent %}
+        <li>
+          <a class="tref" href="{{ url_for('ticket_detail', ticket_id=t['id']) }}">{{ t['ref'] }}</a>
+          <span class="activity-subject">{{ t['subject'] }}</span>
+          <div class="activity-meta">
+            <span class="badge st-{{ t['status'] }}">{{ TICKET_STATUSES[t['status']] }}</span>
+            <span class="muted">منذ {{ t['updated_at']|dur }}</span>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

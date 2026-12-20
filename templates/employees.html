@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}الموظفون{% endblock %}
+{% block heading %}الموظفون{% endblock %}
+{% block subheading %}{{ employees|length }} موظف مسجّل{% endblock %}
+{% block actions %}
+  {% if g.user['role'] == 'admin' %}
+    <a class="btn btn-light" href="{{ url_for('employees_import') }}">استيراد موظفين</a>
+    <a class="btn btn-primary" href="{{ url_for('employee_new') }}">+ موظف جديد</a>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<form class="filter-bar slim" method="get">
+  <input class="form-control" type="search" name="q" value="{{ q }}" placeholder="ابحث بالاسم أو القسم أو الإيميل…">
+  <button class="btn btn-dark" type="submit">بحث</button>
+  {% if q %}<a class="btn btn-link" href="{{ url_for('employees') }}">مسح</a>{% endif %}
+</form>
+
+<div class="panel flush">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr><th>الاسم</th><th>القسم</th><th>الإيميل</th><th>الهاتف</th><th>عدد العهد</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for e in employees %}
+          <tr>
+            <td><a href="{{ url_for('employee_detail', employee_id=e['id']) }}">{{ e['full_name'] }}</a></td>
+            <td class="muted">{{ e['department'] }}</td>
+            <td class="mono muted">{{ e['email'] or '—' }}</td>
+            <td class="mono muted">{{ e['phone'] or '—' }}</td>
+            <td><span class="count-pill">{{ e['asset_count'] }}</span></td>
+            <td class="row-actions">
+              <a class="btn btn-sm btn-light" href="{{ url_for('employee_detail', employee_id=e['id']) }}">عرض</a>
+              {% if g.user['role'] == 'admin' %}
+                <a class="btn btn-sm btn-light" href="{{ url_for('employee_edit', employee_id=e['id']) }}">تعديل</a>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="empty">مفيش موظفين مطابقين للبحث.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

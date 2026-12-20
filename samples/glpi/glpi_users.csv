@@ -1,0 +1,6 @@
+id,name,firstname,realname,email,phone,groups_id,is_active
+1,m.abdelrahman,منى,عبد الرحمن,mona.abdelrahman@example.com,01001234567,1,1
+2,k.elsayed,خالد,السيد,khaled.elsayed@example.com,01002345678,2,1
+3,s.fouad,سارة,فؤاد,sara.fouad@example.com,01003456789,3,1
+4,a.elshazly,أحمد,الشاذلي,ahmed.elshazly@example.com,01004567890,4,1
+5,h.mansour,هبة,منصور,heba.mansour@example.com,,3,0

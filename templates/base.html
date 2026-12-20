@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}لوحة المتابعة{% endblock %} · IT Helpdesk</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap.rtl.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+{% if g.user %}
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">IT</span>
+      <span class="brand-text">Helpdesk
+        <small>الدعم الفني وإدارة العهد</small>
+      </span>
+    </div>
+
+    <nav class="nav-list">
+      <a class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}" href="{{ url_for('dashboard') }}">
+        <svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v4h-7zM14 10h7v11h-7zM3 13h7v8H3z"/></svg>
+        لوحة المتابعة
+      </a>
+      <a class="nav-item {% if request.endpoint in ('tickets', 'ticket_detail', 'ticket_new') %}active{% endif %}" href="{{ url_for('tickets') }}">
+        <svg viewBox="0 0 24 24"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 0 0 6v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-6z"/></svg>
+        التذاكر
+      </a>
+      <a class="nav-item {% if request.endpoint in ('assets', 'asset_new', 'asset_edit') %}active{% endif %}" href="{{ url_for('assets') }}">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        الأجهزة والعهد
+      </a>
+      <a class="nav-item {% if request.endpoint in ('disks', 'disks_print') %}active{% endif %}" href="{{ url_for('disks') }}">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v4M12 17v4"/></svg>
+        الهاردات
+      </a>
+      <a class="nav-item {% if request.endpoint in ('employees', 'employee_detail', 'employee_new', 'employee_edit', 'employees_import', 'employees_import_preview', 'employees_import_confirm', 'employees_import_cancel') %}active{% endif %}" href="{{ url_for('employees') }}">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>
+        الموظفون
+      </a>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="user-chip">
+        <span class="avatar">{{ g.user['full_name'][:1] }}</span>
+        <div class="user-meta">
+          <strong>{{ g.user['full_name'] }}</strong>
+          <small>{{ 'مدير النظام' if g.user['role'] == 'admin' else 'فني دعم' }}</small>
+        </div>
+      </div>
+      <form method="post" action="{{ url_for('logout') }}">
+        <button class="btn btn-sm btn-logout w-100">تسجيل الخروج</button>
+      </form>
+    </div>
+  </aside>
+
+  <main class="content">
+    <header class="topbar">
+      <div>
+        <h1>{% block heading %}{% endblock %}</h1>
+        <p class="sub">{% block subheading %}{% endblock %}</p>
+      </div>
+      <div class="topbar-actions">{% block actions %}{% endblock %}</div>
+    </header>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flashes">
+          {% for category, message in messages %}
+            <div class="alert alert-{{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% else %}
+  {% block auth %}{% endblock %}
+{% endif %}
+<script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/employee-picker.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}تم استلام الطلب{% endblock %}
+
+{% block auth %}
+<div class="login-wrap">
+  <div class="request-card">
+    {% if ref %}
+      <div class="done-mark">✓</div>
+      <h1>تم استلام طلبك</h1>
+      <p class="lead">رقم التذكرة</p>
+      <div class="done-ref" dir="ltr">{{ ref }}</div>
+      <p class="lead mb-4">
+        احتفظ بالرقم ده لو حبيت تسأل عن الطلب. فريق الدعم هيبدأ يشتغل عليه وهيتواصل معاك.
+      </p>
+    {% elif limited %}
+      <h1>وصلنا طلبات كتير</h1>
+      <p class="lead mb-4">
+        الجهاز ده بعت طلبات كتير في وقت قصير. جرّب تاني بعد شوية، ولو المشكلة مستعجلة
+        كلّم الدعم الفني على التليفون أو قابله بنفسك.
+      </p>
+    {% else %}
+      <h1>تم استلام طلبك</h1>
+      <p class="lead mb-4">شكرًا، وصلنا الطلب وهيتشاف في أقرب وقت.</p>
+    {% endif %}
+
+    <a class="btn btn-light w-100" href="{{ url_for('public_request') }}">إرسال طلب تاني</a>
+  </div>
+  <p class="login-foot">IT Helpdesk · الدعم الفني وإدارة العهد</p>
+</div>
+{% endblock %}

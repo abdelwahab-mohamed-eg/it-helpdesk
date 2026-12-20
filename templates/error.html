@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ code }}{% endblock %}
+{% block heading %}{{ code }}{% endblock %}
+{% block content %}
+<div class="panel">
+  <p class="empty">{{ message }}</p>
+  <a class="btn btn-primary" href="{{ url_for('dashboard') }}">رجوع للوحة المتابعة</a>
+</div>
+{% endblock %}

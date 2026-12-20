@@ -1,0 +1,14 @@
+; IT Helpdesk settings.
+; Copy this file to config.ini and edit it. Environment variables
+; (IT_HELPDESK_HOST, IT_HELPDESK_PORT, IT_HELPDESK_DB, SECRET_KEY) override it.
+
+[server]
+; 0.0.0.0 = other PCs on the LAN can reach it; 127.0.0.1 = this machine only.
+host = 0.0.0.0
+port = 8080
+
+[app]
+; SQLite file. A relative path is resolved against the project folder.
+database = helpdesk.db
+; Leave empty to let the app generate a key and keep it in secret.key.
+secret_key =

@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}معاينة الاستيراد{% endblock %}
+{% block heading %}معاينة الاستيراد{% endblock %}
+{% block subheading %}{{ filename }} · {{ total }} صف في الملف{% endblock %}
+
+{% block content %}
+<div class="disk-totals headline">
+  <div class="disk-total main">
+    <small>هيتضافوا</small>
+    <strong>{{ creates|length }}</strong>
+  </div>
+  <div class="disk-total">
+    <small>موجودين بالفعل</small>
+    <strong>{{ updates|length if mode == 'update' else skips|length }}</strong>
+  </div>
+  <div class="disk-total">
+    <small>مرفوضين</small>
+    <strong>{{ errors|length }}</strong>
+  </div>
+</div>
+
+<div class="panel form-panel">
+  <h2 class="section-title">التكرار: اللي موجود بالفعل بنعمله إيه؟</h2>
+  <p class="description">
+    التكرار بيتكشف برقم الموظف الأول، وبعدين بالإيميل. اختيارك بيأثر على
+    {{ skips|length if mode != 'update' else updates|length }} موظف.
+    <strong>في الحالتين عهد الأجهزة مش بتتغير</strong>: التحديث بيمس بيانات الموظف بس.
+  </p>
+  <div class="form-actions" style="margin-top: 8px">
+    <a class="btn {{ 'btn-primary' if mode == 'skip' else 'btn-light' }}"
+       href="{{ url_for('employees_import_preview', token=token, mode='skip') }}">سيبهم زي ما هم (تجاهل)</a>
+    <a class="btn {{ 'btn-primary' if mode == 'update' else 'btn-light' }}"
+       href="{{ url_for('employees_import_preview', token=token, mode='update') }}">حدّث بياناتهم من الملف</a>
+  </div>
+</div>
+
+{% if creates %}
+  <div class="panel flush">
+    <h2 class="section-title" style="padding: 12px 16px 6px">هيتضافوا ({{ creates|length }})</h2>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead>
+          <tr>
+            <th>الصف</th>
+            <th>الاسم</th>
+            <th>القسم</th>
+            <th>المسمى الوظيفي</th>
+            <th>الإيميل</th>
+            <th>الهاتف</th>
+            <th>رقم الموظف</th>
+            <th>الفرع</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in creates %}
+            <tr>
+              <td class="muted">{{ row['row'] }}</td>
+              <td>{{ row['full_name'] }}</td>
+              <td>{{ row['department'] }}</td>
+              <td class="muted">{{ row['job_title'] or '—' }}</td>
+              <td class="mono">{{ row['email'] or '—' }}</td>
+              <td class="mono">{{ row['phone'] or '—' }}</td>
+              <td class="mono">{{ row['employee_number'] or '—' }}</td>
+              <td class="muted">{{ row['branch'] or '—' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+
+{% if mode == 'update' and updates %}
+  <div class="panel flush">
+    <h2 class="section-title" style="padding: 12px 16px 6px">هيتحدّثوا من الملف ({{ updates|length }})</h2>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead>
+          <tr>
+            <th>الصف</th>
+            <th>الاسم في الملف</th>
+            <th>القسم</th>
+            <th>الإيميل</th>
+            <th>رقم الموظف</th>
+            <th>اتطابق بـ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in updates %}
+            <tr>
+              <td class="muted">{{ row['row'] }}</td>
+              <td>{{ row['full_name'] }}</td>
+              <td>{{ row['department'] }}</td>
+              <td class="mono">{{ row['email'] or '—' }}</td>
+              <td class="mono">{{ row['employee_number'] or '—' }}</td>
+              <td class="muted">{{ row['matched_on'] }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+
+{% if skips %}
+  <div class="panel flush">
+    <h2 class="section-title" style="padding: 12px 16px 6px">موجودين بالفعل وهنتجاهلهم ({{ skips|length }})</h2>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead>
+          <tr><th>الصف</th><th>الاسم</th><th>السبب</th></tr>
+        </thead>
+        <tbody>
+          {% for row in skips %}
+            <tr>
+              <td class="muted">{{ row['row'] }}</td>
+              <td>{{ row['full_name'] }}</td>
+              <td class="muted">{{ row['reason'] }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+
+{% if errors %}
+  <div class="panel flush">
+    <h2 class="section-title" style="padding: 12px 16px 6px">مرفوضين ({{ errors|length }})</h2>
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead>
+          <tr><th>الصف</th><th>الاسم</th><th>السبب</th></tr>
+        </thead>
+        <tbody>
+          {% for row in errors %}
+            <tr>
+              <td class="muted">{{ row['row'] }}</td>
+              <td>{{ row['name'] or '—' }}</td>
+              <td class="muted">{{ row['reason'] }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+
+<form class="panel form-panel" method="post" action="{{ url_for('employees_import_confirm') }}">
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="mode" value="{{ mode }}">
+  <div class="form-actions" style="margin: 0">
+    <button class="btn btn-primary" type="submit">
+      أكّد الاستيراد ({{ creates|length + (updates|length if mode == 'update' else 0) }} موظف)
+    </button>
+    <button class="btn btn-light" type="submit" formaction="{{ url_for('employees_import_cancel') }}">إلغاء</button>
+  </div>
+</form>
+{% endblock %}

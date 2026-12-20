@@ -1,0 +1,6 @@
+asset_tag,name,type,serial,employee_email,location,status,purchase_date,notes
+AST-2001,Dell Latitude 5540,لابتوب,DL-5540-0091,ahmed.elshazly@example.com,المقر الرئيسي,in_use,2024-03-12,تحت الضمان حتى 2027
+AST-2002,HP LaserJet Pro M404dn,printer,HP-M404-4471,heba.mansour@example.com,الفرع الثاني - الدور الأرضي,in_use,2023-11-02,ورق A4 فقط
+AST-2003,Cisco Catalyst 2960X-24TS,جهاز شبكة,CS-2960-1180,,المخزن الرئيسي,in_stock,2024-01-20,
+AST-2004,Dell P2422H 24",شاشة,DL-P24-7712,mona.abdelrahman@example.com,المقر الرئيسي - الدور الثاني,in_use,2025-06-30,
+AST-2005,Lenovo ThinkCentre M70q,كمبيوتر مكتبي,LN-M70-3390,khaled.elsayed@example.com,المقر الرئيسي - الدور الأول,تحت الصيانة,2022-09-15,المروحة صوتها عالي

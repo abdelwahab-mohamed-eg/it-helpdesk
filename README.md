@@ -1,0 +1,579 @@
+# IT Helpdesk & Asset Manager
+
+نظام دعم فني صغير تستضيفه بنفسك: الموظفون يفتحون تذاكر، والفنيون يعالجونها بمواعيد
+SLA، وكل جهاز في المكتب مسجّل كعهدة على موظف. مبني بـ Flask و SQLite، بواجهة عربية
+من اليمين للشمال، ومن غير أي خدمة خارجية: يشتغل على سيرفر 2 جيجا، والنسخة الاحتياطية
+ملف واحد.
+
+A small self-hosted IT helpdesk and asset manager: tickets with SLA deadlines,
+assets assigned to employees, an Arabic right-to-left interface, Flask + SQLite,
+no external services. Arabic first below, [English section](#english) after it.
+
+![لوحة المتابعة](static/screenshots/dashboard.png)
+
+## بالعربي
+
+### إيه اللي بيعمله
+
+- **تذاكر** — موضوع ووصف وتصنيف وأولوية وحالة (جديدة ← جاري التنفيذ ← بانتظار ←
+  تم الحل ← مغلقة)، الفني المسؤول والموظف اللي بلّغ، وكل تذكرة فيها تعليقات.
+- **صفحة طلب من غير تسجيل دخول** (`/request`) — الموظف يكتب اسمه وقسمه والمشكلة،
+  والتذكرة تدخل الطابور. تعمل على الشبكة الداخلية حتى لو الإنترنت مقطوع، وفيها
+  اختصار لسطح المكتب في `deploy/shortcut/`.
+- **متابعة SLA** — وقت الاستحقاق بيتحدد من الأولوية وقت الإنشاء (عاجل 4 ساعات،
+  عالي 8، متوسط 24، منخفض 72)، والمتأخر بيظهر في القايمة وبيتحسب في لوحة المتابعة.
+- **الأجهزة والعهد** — لابتوبات وطابعات وأجهزة شبكة وشاشات وتليفونات: النوع
+  والسيريال والموقع والحالة وتاريخ الشراء، والموظف المسؤول عن الجهاز. إضافة وتعديل
+  وحذف وبحث وفلترة.
+- **الهاردات** — صفحة لكل هاردات الأجهزة: كام هارد، وكام SSD وكام HDD، والسعة
+  الإجمالية والمتاح، وصف لكل هارد بالجهاز والموظف والموديل والأقسام اللي جواه.
+- **تصدير السجل** — زرار Excel بكل الحقول (وفيه صفحة لكل الهاردات)، وزرار تاني
+  يفتح نفس السجل تقرير A4 للطباعة أو الحفظ PDF، والاتنين بيحترموا الفلاتر.
+- **الموظفون** — بيانات كل موظف والأجهزة والتذاكر بتاعته، واستيراد قايمة الموظفين
+  كاملة من Excel أو CSV، بمعاينة قبل أي حفظ.
+- **بحث الموظف** — أي مكان تختار فيه موظف بقى خانة بحث بالاسم أو القسم، وتشتغل
+  بالكيبورد.
+- **لوحة متابعة** — التذاكر حسب الحالة والأولوية، الأجهزة حسب الحالة، شغل كل فني،
+  المتأخر عن SLA، وآخر التحديثات.
+- **صلاحيتين** — `admin` لإدارة الأجهزة والموظفين، و`technician` للتذاكر.
+
+### المتطلبات
+
+- Python 3.10 أو أحدث، أو Docker. سيرفر 2 جيجا رام و20 جيجا مساحة كفاية.
+- متصفح حديث. مفيش إنترنت مطلوب ومفيش قاعدة بيانات خارجية.
+
+### التشغيل السريع ببيانات تجريبية
+
+```bash
+pip install -r requirements.txt
+python seed.py
+python app.py          # http://127.0.0.1:5000
+```
+
+حسابات التجربة: `admin` / `admin123`، `technician` / `tech123`،
+`technician2` / `tech123`.
+
+بيانات التجربة كلها مولّدة ووهمية: 70 موظف و60 جهاز و40 تذكرة، والأسماء والأقسام
+والمدن والإيميلات كلها خيالية.
+
+### التشغيل الحقيقي بـ Docker
+
+```bash
+sudo apt install -y docker.io docker-compose-plugin
+cd /opt/it-helpdesk
+docker compose up -d --build
+docker compose logs helpdesk | grep -A2 "Admin account"
+```
+
+- قاعدة البيانات في `./data/helpdesk.db` على السيرفر، والنسخ الاحتياطية في
+  `./backups`.
+- أول تشغيل بيعمل قاعدة فاضية (من غير بيانات تجريبية) وبيطبع باسورد الأدمن مرة
+  واحدة في اللوج.
+- التحديث: تسحب الملفات الجديدة وتعمل `docker compose up -d --build` تاني.
+
+بدون Docker: `deploy/linux/install.sh` مع ملف systemd و cron في نفس المجلد،
+والتفاصيل في `deploy/linux/README.md`. على ويندوز سيرفر:
+`powershell -ExecutionPolicy Bypass -File .\deploy\windows\install.ps1`.
+
+### أول دخول
+
+1. خد باسورد الأدمن من اللوج أول مرة، ودخل باسم `admin`.
+2. غيّره: `python manage_users.py --reset-password admin`
+3. أضف الفنيين: `python manage_users.py --add <user> --role technician --name "<الاسم>"`
+4. الصفحة اللي توزعها على الموظفين: `http://<عنوان-السيرفر>:8080/request`
+
+دليل المسؤول بالعربي كامل في [`docs/admin-guide-ar.md`](docs/admin-guide-ar.md).
+
+### وكيل تسجيل الأجهزة (ويندوز)
+
+`deploy/agent/IT-Asset-Report.bat` ملف واحد بيتحط على أي جهاز ويندوز: دبل كليك
+بيبعت بيانات الجهاز للسيرفر ويسجّله كعهدة أو يحدّث بياناته، من غير تثبيت ومن غير
+صلاحيات أدمن ومن غير إنترنت.
+
+1. هات التوكن من السيرفر:
+   `docker exec it-helpdesk python manage_agent_token.py --show`
+2. افتح الملف بـ Notepad، وحط التوكن في سطر `set "ASSET_TOKEN="`، واحفظ.
+3. غيّر سطر `set "ASSET_SERVER=http://YOUR-SERVER:8080"` لعنوان سيرفرك.
+4. شغّله بالدبل كليك، أو وزّعه على الأجهزة بـ GPO ببارامتر `/quiet`.
+
+الملف بييجي بعنوان سيرفر مبدئي (`YOUR-SERVER`) وتوكن فاضي، لازم تظبطهم قبل
+التوزيع. الدليل المصور: [`deploy/agent/asset-report-guide-ar.pdf`](deploy/agent/asset-report-guide-ar.pdf).
+
+### الصور
+
+| تسجيل الدخول | التذاكر |
+| --- | --- |
+| ![Login](static/screenshots/login.png) | ![Tickets](static/screenshots/tickets.png) |
+
+| تفاصيل تذكرة | الأجهزة والعهد |
+| --- | --- |
+| ![Ticket](static/screenshots/ticket-detail.png) | ![Assets](static/screenshots/assets.png) |
+
+| صفحة الطلب بدون دخول | تأكيد الطلب |
+| --- | --- |
+| ![Request](static/screenshots/request.png) | ![Done](static/screenshots/request-done.png) |
+
+### الاختبارات
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+### الرخصة
+
+MIT — راجع [LICENSE](LICENSE).
+
+---
+
+## English
+
+A small, self-hosted helpdesk for an IT department. Employees report problems as
+tickets, technicians work them against an SLA, and every laptop, printer and
+switch in the office is tracked as an asset that can be assigned to a person.
+
+Flask + SQLite, an Arabic-first right-to-left interface, and no external
+services: it runs on a 2 GB VM and backs up as a single file.
+
+
+### What it does
+
+- **Tickets** — subject, description, category, priority, status
+  (new → in progress → waiting → resolved → closed), assigned technician and the
+  employee who reported the problem. Every ticket has a comment thread.
+- **Public request page** — `/request` needs no account: an employee types a
+  name, a department and the problem, and the ticket lands in the queue as
+  `new`. It lives on the LAN, so it works with the internet down; a Windows
+  shortcut for the employees' desktops is in `deploy/shortcut/`.
+- **SLA tracking** — the due time is derived from the priority when the ticket is
+  created (urgent 4h, high 8h, medium 24h, low 72h). Open tickets past their due
+  time are flagged in the list and counted on the dashboard.
+- **Assets (الأجهزة والعهد)** — computers, printers, network devices, monitors and
+  phones with type, serial number, location, status, purchase date, notes, and
+  the employee they are assigned to. Add, edit, delete, search and filter.
+- **Disks (الهاردات)** — a page for the whole fleet's storage: how many disks,
+  how many SSD and how many HDD, total capacity and total free, then one row per
+  physical disk with its device, holder, model, media type, capacity and the
+  partitions inside it. Filterable by device type, employee and media type.
+- **Register export** — one button on the device list writes an Excel file with
+  every field the app holds (one row per device, plus a sheet of disk volumes),
+  and another opens the same register as an A4 landscape report for printing or
+  saving as PDF. Both follow the filters on the list. The workbook carries a
+  third sheet, كل الهاردات, with one row per physical disk in the fleet, and the
+  disks page has its own printable report.
+- **Employees** — name, department, job title, email, phone, staff number and
+  branch, plus a page per person showing the assets they hold and the tickets
+  they opened. A whole staff list can be imported from an Excel or CSV file:
+  download the template, fill it, upload it, and check the preview before
+  anything is written.
+- **Dashboard** — open tickets by status and by priority, assets by status,
+  tickets per technician, tickets breaching their SLA, and the latest activity.
+- **Two roles** — `admin` manages assets and employees; `technician` works
+  tickets. Both can create tickets and comment.
+- **Searchable employee picker** — everywhere a person is chosen (assigning a
+  device, the device form, a ticket's requester, the disks filter) the dropdown
+  is replaced by a box you type in, matching the name and the department. It is
+  a small vanilla script that leaves the select in place, so the form, its
+  validation and the no-JavaScript page behave as before.
+- **Arabic-first UI** — right-to-left layout with English technical labels
+  (SLA, Asset Tag, Serial). Layout adapts down to a phone.
+
+### Screenshots
+
+| Login | Tickets |
+| --- | --- |
+| ![Login](static/screenshots/login.png) | ![Ticket list](static/screenshots/tickets.png) |
+
+| Ticket detail | Assets |
+| --- | --- |
+| ![Ticket detail](static/screenshots/ticket-detail.png) | ![Assets](static/screenshots/assets.png) |
+
+![Dashboard on a phone](static/screenshots/dashboard-mobile.png)
+
+| Public request page (no login) | Ticket created from it |
+| --- | --- |
+| ![Request page](static/screenshots/request.png) | ![Confirmation](static/screenshots/request-done.png) |
+
+### Quick start (demo)
+
+Three commands, no configuration. This loads the demo dataset (70 employees,
+60 assets, 40 tickets) so you can click around:
+
+```bash
+pip install -r requirements.txt
+python seed.py
+python app.py          # http://127.0.0.1:5000
+```
+
+Demo accounts:
+
+| Username | Password | Role |
+| --- | --- | --- |
+| `admin` | `admin123` | admin |
+| `technician` | `tech123` | technician |
+| `technician2` | `tech123` | technician |
+
+For a real deployment the database starts **empty** (no demo data) — see below.
+
+### Deploy it for real
+
+#### Linux with Docker Compose (recommended)
+
+On a small Ubuntu VM (2 vCPU, 2 GB RAM, 20 GB disk is plenty):
+
+```bash
+sudo apt install -y docker.io docker-compose-plugin
+cd /opt/it-helpdesk                 # the project copied to the VM
+docker compose up -d --build
+docker compose logs helpdesk | grep -A2 "Admin account"
+```
+
+- Database: `./data/helpdesk.db` on the host; backups: `./backups`.
+- `restart: unless-stopped` brings the app back after a reboot.
+- First boot creates an empty database and prints the admin password once.
+- Upgrade: copy the new files, `docker compose up -d --build`.
+
+Nightly backup from the host crontab (see `deploy/linux/backup.cron`):
+
+```cron
+15 2 * * * cd /opt/it-helpdesk && docker compose exec -T helpdesk python backup_db.py >> /var/log/helpdesk-backup.log 2>&1
+```
+
+Bare metal instead of Docker: `deploy/linux/install.sh`, plus the systemd unit
+and cron file in `deploy/linux/`. Details in `deploy/linux/README.md`.
+
+#### Windows Server
+
+From an elevated PowerShell, in the project folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deploy\windows\install.ps1
+```
+
+That checks Python (installs it with winget if missing), creates `.venv`,
+installs the requirements, writes `config.ini`, creates an empty database with
+the first admin, opens the firewall port, installs the service with
+[WinSW](https://github.com/winsw/winsw) (automatic start, restart on crash) and
+registers the nightly backup task. If the WinSW download is blocked,
+`register-startup-task.ps1` starts the app at boot through Task Scheduler with
+nothing to download. Details in `deploy/windows/README.md`.
+
+#### Server settings
+
+`config.ini` (copied from `config.ini.example`):
+
+```ini
+[server]
+host = 0.0.0.0     ; reachable from the LAN
+port = 8080
+
+[app]
+database = helpdesk.db
+secret_key =        ; empty = generated once into secret.key
+```
+
+Environment variables `IT_HELPDESK_HOST`, `IT_HELPDESK_PORT`, `IT_HELPDESK_DB`
+and `SECRET_KEY` override the file. The app is served by **waitress** through
+`serve.py`; the Flask development server in `app.py` is only for coding.
+
+#### Employee self-service page
+
+`/request` is open without a login, so anyone on the office network can open a
+ticket. It asks for a name, a department and the problem; phone, asset tag and
+category are optional. When it is done it shows the ticket number to quote later.
+
+- The typed name is matched against the employee list, ignoring case and extra
+  spaces. One match links the ticket to that person. No match still creates the
+  ticket, and the typed name and department stay on it, marked as not in the
+  employee list. Two people with the same name are left unlinked rather than
+  guessed at.
+- A hidden field catches form-filling bots, and an address may submit five
+  requests an hour. Both fail quietly, and neither needs the internet or a
+  captcha.
+- The page and the server are both on the LAN, so it keeps working when the
+  internet is down. Nothing on it is stored in the browser.
+
+For the desktop icon, copy `deploy/shortcut/IT-Support-Request.url` to
+`C:\Users\Public\Desktop` on each PC: the Public desktop shows it to every
+account that signs in on that machine. `deploy/shortcut/shortcut-guide-ar.pdf`
+is the one-page Arabic guide for whoever does the copying, and the server
+address sits inside the `.url` file.
+
+#### Automatic device registration (asset agent)
+
+`deploy/agent/IT-Asset-Report.bat` is one file to put on a Windows PC. A double
+click collects the machine's own details - name, BIOS serial, manufacturer,
+model, chassis type, CPU, RAM, system disk, Windows version, IPv4 address, MAC
+address and the user signed in - and posts them to `POST /api/asset/report`,
+which registers the PC as an asset or refreshes the one it already has.
+
+- The endpoint takes a shared token instead of a login session, so the same file
+  works from a GPO start-up script with nobody signed in. The token is created
+  on the first start and kept in the database, not in a config file:
+
+      docker exec it-helpdesk python manage_agent_token.py --show
+      docker exec it-helpdesk python manage_agent_token.py --rotate
+
+- A PC is matched on its serial number (ignoring case, spaces and punctuation),
+  then on its machine name, then on an asset tag or name someone typed as the
+  machine name. The first report creates the asset with the machine name as the
+  asset tag, status "in use", and the type guessed from the chassis number.
+- A report only writes hardware fields. The employee it is assigned to, its
+  location, status, notes, tag and name stay exactly as a person left them, and
+  a serial or type typed by hand is not replaced by the BIOS value.
+- No serial, or a placeholder such as "To be filled by O.E.M.", falls back to
+  the machine name, so two assembled PCs never merge into one asset.
+- Every fixed volume is reported, not just C: the letter, the label, the file
+  system, the total size, the free space and the physical disk it sits on, so a
+  PC with a second disk shows the whole machine. The device page lists them
+  with the totals across the machine, in GB or TB. A report replaces the list,
+  so a disk that was pulled out disappears; a device that has not re-run the
+  newer script keeps whatever it already had and still shows its single size.
+- The `.bat` embeds its PowerShell, needs no installation, no admin rights and
+  no internet, and prints the result in Arabic with an English line underneath.
+  `deploy/agent/asset-report-guide-ar.pdf` is the one-page Arabic guide: where
+  the token comes from, how to paste it in, how to run the file, how to change
+  the server address, and how to push it out with a GPO (`/quiet`).
+
+The hardware block is on the asset page (`/assets/<id>`), which the asset list
+links to, and it also shows the last report time so a machine that stopped
+reporting is easy to spot.
+
+#### Handing a device over (إقرار عهدة)
+
+Each device page (`/assets/<id>`) shows the employee it belongs to, the delivery
+date and the handover state (`مستلم` / `لم يتم التسليم`). An admin picks the
+employee from the employee records, sets the date and saves; the same three
+fields are on the asset edit form. Marking a device as received dates it today
+unless a date was typed, and choosing "not assigned" clears the handover.
+
+`/assets/<id>/receipt` is the printable receipt: A4, Arabic, with the device and
+employee data from the database, the handover date, the declaration text and two
+signature lines. Nothing on it is written into the template - every value comes
+from the record - and it will not print for a device with no employee.
+
+A report from the agent never touches these fields, so the assignment and the
+receipt survive every hardware refresh. A device the agent registers arrives
+unassigned, and a database from an earlier version gets the two new columns with
+every existing device marked `لم يتم التسليم`.
+
+#### Starting with real data
+
+1. Create the two technician accounts:
+   `python manage_users.py --add <user> --role technician --name "<full name>"`.
+2. Fill the two CSV files (models in `samples/`):
+   - employees: `full_name, department, email, phone`
+   - assets: `asset_tag, name, type, serial, employee_email, location, status, purchase_date, notes`
+3. Check first, then import:
+
+```bash
+python import_csv.py --employees employees.csv --assets assets.csv --dry-run
+python import_csv.py --employees employees.csv --assets assets.csv
+```
+
+Re-importing the same file updates rows (employees match on email, assets on
+asset tag) instead of duplicating them. Bad rows are reported by line number and
+skipped.
+
+#### Coming from GLPI
+
+GLPI exports ids, not names (`locations_id = 3`, `users_id = 12`), so pass the
+matching dropdown exports and the ids get translated:
+
+```bash
+python import_glpi.py \
+  --users glpi_users.csv \
+  --computers glpi_computers.csv --printers glpi_printers.csv --network glpi_network.csv \
+  --tickets glpi_tickets.csv \
+  --locations glpi_locations.csv --states glpi_states.csv \
+  --groups glpi_groups.csv --type-map glpi_types.csv \
+  --user-map glpi_users.csv
+```
+
+What it reads from a GLPI export:
+
+| GLPI column | Becomes |
+| --- | --- |
+| `name` (user), `firstname` + `realname` | employee full name |
+| `email`, `phone` | employee email and phone |
+| `groups_id` (with `--groups`) | employee department |
+| `otherserial` (inventory number) | asset tag |
+| `serial` | asset serial |
+| `users_id` / `contact` (with `--user-map`) | the employee the asset is assigned to |
+| `locations_id` (with `--locations`) | asset location |
+| `states_id` (with `--states`) | asset status (in use / stock / repair / retired, English or French names) |
+| `computertypes_id`, `printertypes_id`, … (with `--type-map`) | asset type (Notebook → laptop, switch/router → network, …) |
+| `buy_date` | purchase date |
+| `comment` | notes (HTML stripped; manufacturer and GLPI id appended) |
+| `name` (ticket), `content`, `date`, `closedate` | closed history ticket with subject, text and dates |
+
+If a column name does not match, the importer says which columns it expected and
+what it found, and refuses the file rather than importing the wrong thing. Fix it
+by renaming the header in the CSV or by passing the right lookup export.
+Everything is matched (employees on email, assets on inventory number, then
+serial, then name + type, tickets on subject + date), so re-running is safe.
+
+**Old tickets:** either leave them archived in GLPI, or export them and import
+them with `--tickets` — they land as closed tickets with their original dates,
+subject, text and requester, so the dashboard stays honest about the open queue.
+
+#### Backups and restore
+
+`python backup_db.py` writes `backups/helpdesk-YYYYMMDD-HHMMSS.db` using
+SQLite's backup API (safe while the app is running) and keeps the newest 30.
+Restore: stop the service or container, copy the chosen backup over
+`helpdesk.db`, start it again.
+
+#### Administrator guide (Arabic)
+
+`docs/admin-guide-ar.md` covers both platforms in Egyptian Arabic: creating the
+Ubuntu VM on ESXi, Docker and systemd installs, the Windows Server install,
+first login, technician accounts, CSV import, backups and restore, the firewall,
+running alongside GLPI, and troubleshooting.
+
+### How the SLA works
+
+| Priority | Label | Due within |
+| --- | --- | --- |
+| urgent | عاجل | 4 hours |
+| high | عالي | 8 hours |
+| medium | متوسط | 24 hours |
+| low | منخفض | 72 hours |
+
+The due time is stored on the ticket (`sla_due_at`) at creation, so it does not
+move when the ticket is edited. Changing the priority recalculates it from the
+creation time. A ticket counts as breaching when it is still open and
+`sla_due_at` is in the past; closing or resolving it clears the flag.
+
+### Architecture
+
+```
+Browser ──> waitress (serve.py) ──> Flask app ──> SQLite file
+                                      │
+                                      ├── Jinja templates (RTL, Bootstrap 5 RTL bundled)
+                                      └── signed session cookie + werkzeug password hashes
+```
+
+- **`app.py`** — the application factory, routes and template filters, grouped by
+  area: auth, dashboard, tickets, assets, employees.
+- **`settings.py`** — host, port, database path and secret key from `config.ini`
+  and the environment.
+- **`serve.py`** — production entry point (waitress).
+- **`db.py`** — the schema and the connection helpers. Queries are written by hand
+  instead of using an ORM: the schema is five tables, and plain SQL keeps the data
+  flow readable for anyone opening the repository.
+- **`init_db.py` / `manage_users.py`** — create the empty database, the first
+  admin, technician accounts, password resets.
+- **`import_csv.py`** — CSV onboarding for employees and assets.
+- **`backup_db.py`** — timestamped backups with retention.
+- **`seed.py`** — deterministic demo data (fixed random seed), only when you ask
+  for it.
+- **`deploy/`** — the Windows kit (PowerShell) and the Linux kit (Docker Compose,
+  systemd unit, cron, install script).
+
+#### Data model
+
+```
+users        (id, username, full_name, password_hash, role, created_at)
+employees    (id, full_name, department, email, phone, created_at)
+assets       (id, asset_tag, name, type, serial, employee_id → employees,
+              location, status, purchase_date, notes, created_at, updated_at,
+              hostname, manufacturer, model, chassis_type, cpu, ram_gb, disk_gb,
+              os_name, ip_address, mac_address, current_user, last_report_at,
+              delivered_at, handover_state)
+tickets      (id, ref, subject, description, category, priority, status,
+              requester_id → employees, technician_id → users,
+              created_at, updated_at, sla_due_at, resolved_at)
+comments     (id, ticket_id → tickets, author_id → users, author_name, body, created_at)
+asset_disks(id, asset_id → assets, disk_index, model, interface, media_type, size_gb,
+            reported_at)   -- the physical disks, one row per drive
+asset_volumes(id, asset_id → assets, letter, label, filesystem, size_gb, free_gb,
+              disk_index, disk_model, reported_at)
+```
+
+Foreign keys are enforced (`PRAGMA foreign_keys = ON`). Deleting an employee
+leaves their assets in place with no holder, and deleting a ticket removes its
+comments.
+
+#### Project layout
+
+```
+app.py                     routes, filters, app factory
+settings.py                configuration (config.ini + environment)
+serve.py                   waitress entry point
+db.py                      schema + SQLite helpers
+init_db.py                 empty database + first admin
+manage_users.py            accounts (add, list, reset password)
+manage_agent_token.py      print or rotate the asset agent's token
+import_csv.py              CSV import for employees and assets
+employee_import.py         Staff list import: template, .xlsx/.csv reader, preview
+export.py                  Excel writer for the device register (stdlib zip + XML)
+import_glpi.py             GLPI export importer (users, assets, tickets)
+backup_db.py               timestamped backups, keeps the newest 30
+seed.py                    demo data generator
+config.ini.example         server settings template
+docker-compose.yml         Linux deployment (host volumes, restart policy)
+Dockerfile                 python:3.12-slim + waitress
+docker-entrypoint.sh       creates the database on first boot, then serves
+deploy/windows/            install.ps1, service (WinSW), startup task, backup task
+deploy/linux/              install.sh, systemd unit, cron line, notes
+deploy/shortcut/           desktop shortcut for the request page + Arabic guide
+deploy/agent/              IT-Asset-Report.bat + its Arabic guide (asset agent)
+docs/admin-guide-ar.md     Arabic administrator guide (both platforms)
+samples/                   CSV models (plain import + a small GLPI export)
+templates/                 one template per screen
+static/css/style.css       layout, panels, status colours
+static/vendor/             Bootstrap 5 RTL (css + js)
+static/screenshots/        screenshots used in this README
+scripts/capture_screenshots.py
+tests/                     test_app.py, test_public_request.py, test_asset_report.py,
+                           test_asset_handover.py, test_asset_volumes.py,
+                           test_asset_export.py, test_asset_disks.py,
+                           test_employee_import.py, test_employee_picker.py,
+                           test_onboarding.py, test_glpi_import.py
+```
+
+### Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+196 tests: login and role checks, ticket creation and its SLA deadline, the
+comment → close flow, asset creation and assignment, list filters, the public
+request page (employee matching, unknown names, honeypot, per-address limit, the
+additive schema migration), the production scripts (empty database, admin
+creation, password reset, CSV import idempotency, Arabic labels, bad rows, dry
+run, backup retention) and the GLPI importer (id mapping, status and type
+translation, tickets as closed history, re-run safety, refusing the wrong file).
+
+To re-take the screenshots (start the app first):
+
+```bash
+python scripts/capture_screenshots.py --base http://127.0.0.1:5000
+```
+
+### Notes and limitations
+
+- SQLite keeps the whole app in one file, which fits a small IT team (two or
+  three technicians, ~70 employees). Many concurrent writers would call for
+  PostgreSQL; nothing here pretends otherwise.
+- Times are stored and displayed in the server's local time zone.
+- No email or push notifications, no Active Directory integration: accounts are
+  created with `manage_users.py`, and the dashboard is where you see what is
+  overdue.
+- No sync with GLPI: migration is a one-way CSV import, so pick one system as the
+  source of truth for tickets.
+- No password change inside the UI; use `manage_users.py --reset-password`.
+- SLA hours run continuously, not against working hours.
+- Set `SECRET_KEY` (or let the app keep one in `secret.key`) before deploying
+  anywhere real.
+- The demo data is generated from fixed lists: every name, department, branch,
+  location, serial and email in it is fictional.
+- `deploy/agent/IT-Asset-Report.bat` ships with `YOUR-SERVER` as the server address
+  and an empty token. Fill both before handing it to anyone.
+
+### License
+
+MIT — see [LICENSE](LICENSE).

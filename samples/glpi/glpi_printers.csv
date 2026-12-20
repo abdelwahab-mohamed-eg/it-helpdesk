@@ -1,0 +1,3 @@
+id,itemtype,name,serial,otherserial,users_id,locations_id,states_id,manufacturers_id,printertypes_id
+201,Printer,IMP-ETAGE-1,HP-M404-4471,AST-3101,3,2,1,HP,4
+202,Printer,IMP-COMPTA,HX-V400-2210,,1,3,2,Xerox,4

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إقرار عهدة · {{ asset['asset_tag'] }}</title>
+<style>
+  @page { size: A4; margin: 14mm 14mm 12mm 14mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Segoe UI", Tahoma, "Noto Sans Arabic", Arial, sans-serif;
+    color: #16233b; background: #eef1f6; margin: 0; padding: 18px;
+    font-size: 10.5pt; line-height: 1.6;
+  }
+  .toolbar {
+    max-width: 210mm; margin: 0 auto 12px; display: flex; gap: 8px; align-items: center;
+  }
+  .toolbar .hint { color: #5b6b85; font-size: 9pt; margin-inline-start: auto; }
+  .btn {
+    display: inline-block; padding: 8px 16px; border-radius: 8px; border: 1px solid #d7dce6;
+    background: #fff; color: #16233b; font: inherit; cursor: pointer; text-decoration: none;
+  }
+  .btn-primary { background: #2f7bff; border-color: #2f7bff; color: #fff; font-weight: 600; }
+
+  .sheet {
+    max-width: 210mm; margin: 0 auto; background: #fff; padding: 14mm 13mm;
+    box-shadow: 0 18px 40px -24px rgba(6, 16, 38, .45);
+  }
+
+  .head { display: flex; align-items: flex-start; gap: 14px; border-bottom: 2px solid #16233b; padding-bottom: 10px; }
+  .brand {
+    width: 42px; height: 42px; border-radius: 10px; background: #0d1526; color: #fff;
+    display: grid; place-items: center; font-weight: 700; font-size: 13pt; flex: 0 0 auto;
+  }
+  .head h1 { margin: 0; font-size: 17pt; font-weight: 700; }
+  .head p { margin: 2px 0 0; color: #5b6b85; font-size: 9.5pt; }
+  .head .tag-box {
+    margin-inline-start: auto; text-align: center; border: 1px solid #d7dce6;
+    border-radius: 10px; padding: 6px 12px; min-width: 110px;
+  }
+  .head .tag-box small { display: block; color: #5b6b85; font-size: 8.5pt; }
+  .head .tag-box strong { font-family: "Consolas", monospace; font-size: 12pt; }
+
+  h2 { font-size: 11pt; margin: 16px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #e4e9f4; }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; }
+  dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; font-size: 10pt; }
+  dt { color: #5b6b85; white-space: nowrap; }
+  dd { margin: 0; text-align: left; direction: ltr; }
+  dd.ar { text-align: right; direction: rtl; }
+
+  .declare {
+    margin-top: 16px; background: #f7f9fe; border: 1px solid #e4e9f4;
+    border-radius: 10px; padding: 10px 14px; font-size: 10pt; line-height: 1.85;
+  }
+  .declare p { margin: 0; }
+
+  .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 26px; }
+  .sign { text-align: center; }
+  .sign .line { border-bottom: 1px dotted #8a97ad; height: 34px; }
+  .sign .role { margin-top: 6px; font-weight: 700; font-size: 10pt; }
+  .sign .sub { color: #5b6b85; font-size: 9pt; }
+  .sign .sub span { display: inline-block; }
+
+  .foot { margin-top: 22px; border-top: 1px solid #e4e9f4; padding-top: 6px;
+          color: #7b8aa3; font-size: 8.5pt; display: flex; }
+  .foot span:last-child { margin-inline-start: auto; }
+
+  @media print {
+    body { background: #fff; padding: 0; font-size: 10pt; }
+    .toolbar { display: none; }
+    .sheet { box-shadow: none; padding: 0; max-width: none; }
+    .declare { background: #fff; }
+    .signs { page-break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <button class="btn btn-primary" type="button" onclick="window.print()">طباعة</button>
+  <a class="btn" href="{{ url_for('asset_detail', asset_id=asset['id']) }}">رجوع للجهاز</a>
+  <span class="hint">اختر مقاس A4 و Scale 100% عشان الإقرار يطلع في صفحة واحدة.</span>
+</div>
+
+<div class="sheet">
+  <div class="head">
+    <div class="brand">IT</div>
+    <div>
+      <h1>إقرار استلام عهدة</h1>
+      <p>الدعم الفني وإدارة العهد</p>
+    </div>
+    <div class="tag-box">
+      <small>كود الأصل</small>
+      <strong>{{ asset['asset_tag'] }}</strong>
+    </div>
+  </div>
+
+  <h2>بيانات الموظف</h2>
+  <div class="two">
+    <dl>
+      <dt>الاسم</dt><dd class="ar">{{ asset['employee_name'] }}</dd>
+      <dt>القسم</dt><dd class="ar">{{ asset['employee_department'] or '—' }}</dd>
+    </dl>
+    <dl>
+      <dt>الإيميل</dt><dd>{{ asset['employee_email'] or '—' }}</dd>
+      <dt>الهاتف</dt><dd>{{ asset['employee_phone'] or '—' }}</dd>
+    </dl>
+  </div>
+
+  <h2>بيانات العهدة</h2>
+  <div class="two">
+    <dl>
+      <dt>اسم الجهاز</dt><dd class="ar">{{ asset['name'] }}</dd>
+      <dt>النوع</dt><dd class="ar">{{ ASSET_TYPES[asset['type']] }}</dd>
+      <dt>الرقم التسلسلي</dt><dd>{{ asset['serial'] or '—' }}</dd>
+      <dt>الشركة المصنعة</dt><dd>{{ asset['manufacturer'] or '—' }}</dd>
+      <dt>الموديل</dt><dd>{{ asset['model'] or '—' }}</dd>
+    </dl>
+    <dl>
+      <dt>المعالج</dt><dd>{{ asset['cpu'] or '—' }}</dd>
+      <dt>الرام</dt><dd>{% if asset['ram_gb'] %}{{ asset['ram_gb']|round(0)|int }} GB{% else %}—{% endif %}</dd>
+      <dt>الهارد</dt>
+      <dd>{% if disk_total %}{{ disk_total|size }}{% elif asset['disk_gb'] %}{{ asset['disk_gb']|size }}{% else %}—{% endif %}</dd>
+      <dt>نظام التشغيل</dt><dd>{{ asset['os_name'] or '—' }}</dd>
+      <dt>اسم الجهاز على الشبكة</dt><dd>{{ asset['hostname'] or '—' }}</dd>
+    </dl>
+  </div>
+
+  <h2>التسليم</h2>
+  <div class="two">
+    <dl>
+      <dt>تاريخ التسليم</dt><dd>{{ asset['delivered_at'] or '—' }}</dd>
+      <dt>حالة التسليم</dt><dd class="ar">{{ HANDOVER_STATES[asset['handover_state']] }}</dd>
+    </dl>
+    <dl>
+      <dt>الموقع</dt><dd class="ar">{{ asset['location'] or '—' }}</dd>
+      <dt>تاريخ الطباعة</dt><dd>{{ printed_at.strftime('%Y-%m-%d') }}</dd>
+    </dl>
+  </div>
+
+  <div class="declare">
+    <p>
+      أقر أنا الموقع أدناه باستلام العهدة الموضحة بياناتها أعلاه، وألتزم بالمحافظة عليها
+      واستخدامها في أعمال الشركة فقط، وأتحمل مسؤولية أي تلف أو فقد ينتج عن سوء الاستخدام
+      أو الإهمال. وألتزم بإعادتها عند طلبها أو عند انتهاء عملي، ولا أنقلها أو أسلّمها
+      لموظف آخر إلا بموافقة إدارة تقنية المعلومات.
+    </p>
+  </div>
+
+  <div class="signs">
+    <div class="sign">
+      <div class="line"></div>
+      <div class="role">توقيع الموظف المستلم</div>
+      <div class="sub">الاسم: {{ asset['employee_name'] }}</div>
+    </div>
+    <div class="sign">
+      <div class="line"></div>
+      <div class="role">توقيع مسؤول الدعم الفني</div>
+      <div class="sub">التاريخ: <span dir="ltr">{{ asset['delivered_at'] or '—' }}</span></div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>نظام الدعم الفني وإدارة العهد</span>
+    <span>{{ asset['asset_tag'] }} · {{ printed_at.strftime('%Y-%m-%d %H:%M') }}</span>
+  </div>
+</div>
+
+</body>
+</html>

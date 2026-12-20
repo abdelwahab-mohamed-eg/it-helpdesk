@@ -1,0 +1,27 @@
+__pycache__/
+*.pyc
+instance/
+*.db
+.venv/
+.env
+.pytest_cache/
+
+# Local configuration and runtime files
+config.ini
+secret.key
+backups/
+logs/
+data/
+
+# Downloaded service wrapper (WinSW)
+deploy/windows/tools/
+
+# The asset agent is committed with an empty token; a copy with a real token
+# filled in is a local secret and must never be committed.
+IT-Asset-Report*.local.bat
+deploy/agent/*.local.bat
+
+# SQLite side files and generated reports
+*.db-wal
+*.db-shm
+*.xlsx

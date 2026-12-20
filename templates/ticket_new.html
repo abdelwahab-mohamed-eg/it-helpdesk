@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}تذكرة جديدة{% endblock %}
+{% block heading %}تذكرة جديدة{% endblock %}
+{% block subheading %}وقت الاستحقاق بيتحدد أوتوماتيك من الأولوية{% endblock %}
+
+{% block content %}
+<form class="panel form-panel" method="post">
+  <div class="form-row">
+    <div class="col-wide">
+      <label class="form-label" for="subject">عنوان التذكرة</label>
+      <input class="form-control" id="subject" name="subject" value="{{ form.get('subject', '') }}" placeholder="مثال: الطابعة في الدور الثاني لا تطبع" required>
+    </div>
+  </div>
+
+  <div class="form-grid">
+    <div>
+      <label class="form-label" for="requester_id">الموظف صاحب المشكلة</label>
+      <select class="form-select" id="requester_id" name="requester_id" required data-picker
+              data-placeholder="اكتب اسم الموظف أو قسمه…">
+        <option value="">اختر الموظف…</option>
+        {% for e in employees %}
+          <option value="{{ e['id'] }}" data-department="{{ e['department'] }}"
+                  {% if form.get('requester_id') == e['id']|string %}selected{% endif %}>{{ e['full_name'] }} — {{ e['department'] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="category">التصنيف</label>
+      <select class="form-select" id="category" name="category">
+        {% for key, label in CATEGORIES.items() %}
+          <option value="{{ key }}" {% if form.get('category') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="priority">الأولوية</label>
+      <select class="form-select" id="priority" name="priority">
+        {% for key, label in PRIORITIES.items() %}
+          <option value="{{ key }}" {% if form.get('priority', 'medium') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="technician_id">إسناد إلى فني (اختياري)</label>
+      <select class="form-select" id="technician_id" name="technician_id">
+        <option value="">بدون إسناد</option>
+        {% for tech in technicians %}
+          <option value="{{ tech['id'] }}" {% if form.get('technician_id') == tech['id']|string %}selected{% endif %}>{{ tech['full_name'] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <label class="form-label" for="description">وصف المشكلة</label>
+  <textarea class="form-control" id="description" name="description" rows="6" placeholder="اكتب تفاصيل المشكلة، اسم الجهاز، وأي محاولات اتعملت…" required>{{ form.get('description', '') }}</textarea>
+
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">حفظ التذكرة</button>
+    <a class="btn btn-light" href="{{ url_for('tickets') }}">إلغاء</a>
+  </div>
+</form>
+{% endblock %}

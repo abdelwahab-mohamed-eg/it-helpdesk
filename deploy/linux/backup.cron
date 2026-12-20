@@ -1,0 +1,12 @@
+# Nightly backup of the helpdesk database. Keeps the newest 30 copies.
+#
+# Bare-metal install:
+#   sudo crontab -u helpdesk -e      and paste the line below
+#
+#   15 2 * * * cd /opt/it-helpdesk && .venv/bin/python backup_db.py >> /var/log/helpdesk-backup.log 2>&1
+#
+# Docker install (the container already has the code and the /backups volume):
+#
+#   15 2 * * * cd /opt/it-helpdesk && docker compose exec -T helpdesk python backup_db.py >> /var/log/helpdesk-backup.log 2>&1
+#
+# Check that it ran:  tail -5 /var/log/helpdesk-backup.log

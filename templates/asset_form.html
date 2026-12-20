@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% set editing = asset is not none %}
+{% block title %}{{ 'تعديل جهاز' if editing else 'جهاز جديد' }}{% endblock %}
+{% block heading %}{{ 'تعديل جهاز' if editing else 'جهاز جديد' }}{% endblock %}
+{% block subheading %}{{ asset['asset_tag'] if editing else 'سجّل جهاز جديد وأسنده لموظف' }}{% endblock %}
+
+{% block content %}
+<form class="panel form-panel" method="post">
+  <div class="form-grid">
+    <div>
+      <label class="form-label" for="asset_tag">Asset Tag</label>
+      <input class="form-control" id="asset_tag" name="asset_tag" value="{{ form.get('asset_tag', '') }}" placeholder="AST-0061">
+      <small class="hint">سيبه فاضي والنظام يولّد كود تلقائي.</small>
+    </div>
+    <div>
+      <label class="form-label" for="name">اسم الجهاز</label>
+      <input class="form-control" id="name" name="name" value="{{ form.get('name', '') }}" placeholder="Dell Latitude 5540" required>
+    </div>
+    <div>
+      <label class="form-label" for="type">النوع</label>
+      <select class="form-select" id="type" name="type">
+        {% for key, label in ASSET_TYPES.items() %}
+          <option value="{{ key }}" {% if form.get('type') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="serial">Serial Number</label>
+      <input class="form-control" id="serial" name="serial" value="{{ form.get('serial', '') }}" placeholder="SN-4821-XZ">
+    </div>
+    <div>
+      <label class="form-label" for="employee_id">مسند إلى موظف</label>
+      <select class="form-select" id="employee_id" name="employee_id" data-picker
+              data-placeholder="اكتب اسم الموظف أو قسمه…">
+        <option value="">غير مسند</option>
+        {% set selected_employee = form.get('employee_id') %}
+        {% for e in employees %}
+          <option value="{{ e['id'] }}" data-department="{{ e['department'] }}"
+                  {% if selected_employee and selected_employee|string == e['id']|string %}selected{% endif %}>{{ e['full_name'] }} — {{ e['department'] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="location">الموقع</label>
+      <input class="form-control" id="location" name="location" value="{{ form.get('location', '') }}" placeholder="المقر الرئيسي / الدور الثاني">
+    </div>
+    <div>
+      <label class="form-label" for="status">الحالة</label>
+      <select class="form-select" id="status" name="status">
+        {% for key, label in ASSET_STATUSES.items() %}
+          <option value="{{ key }}" {% if form.get('status') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="purchase_date">تاريخ الشراء</label>
+      <input class="form-control" id="purchase_date" name="purchase_date" type="date" value="{{ form.get('purchase_date', '') }}">
+    </div>
+    <div>
+      <label class="form-label" for="delivered_at">تاريخ التسليم</label>
+      <div class="date-row">
+        <input class="form-control" id="delivered_at" name="delivered_at" type="text" inputmode="numeric"
+               placeholder="20/12/2026" autocomplete="off" value="{{ form.get('delivered_at', '') }}">
+        <button class="btn btn-light" type="button"
+                onclick="document.getElementById('delivered_at').value='{{ TODAY_ISO }}'">النهاردة</button>
+      </div>
+      <small class="hint">اكتب التاريخ كده: 20/12/2026 أو 2026-12-20. ولو سيبته فاضي وحالة التسليم «مستلم»، بيتسجل بتاريخ النهارده.</small>
+    </div>
+    <div>
+      <label class="form-label" for="handover_state">حالة التسليم</label>
+      <select class="form-select" id="handover_state" name="handover_state">
+        {% for key, label in HANDOVER_STATES.items() %}
+          <option value="{{ key }}" {% if form.get('handover_state') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <label class="form-label" for="notes">ملاحظات</label>
+  <textarea class="form-control" id="notes" name="notes" rows="3" placeholder="حالة الجهاز، الضمان، أي تفاصيل مهمة…">{{ form.get('notes', '') }}</textarea>
+
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">{{ 'حفظ التعديلات' if editing else 'إضافة الجهاز' }}</button>
+    {% if editing %}
+      <a class="btn btn-light" href="{{ url_for('asset_detail', asset_id=asset['id']) }}">عرض التفاصيل</a>
+    {% endif %}
+    <a class="btn btn-light" href="{{ url_for('assets') }}">إلغاء</a>
+  </div>
+</form>
+{% endblock %}

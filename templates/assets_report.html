@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تقرير الأجهزة · {{ generated.strftime('%Y-%m-%d') }}</title>
+<style>
+  /* A4 landscape. The column widths are set in millimetres and the table is
+     fixed-layout, so the sheet always fits the page instead of running off the
+     edge, and the header row repeats at the top of every printed page. */
+  @page { size: A4 landscape; margin: 7mm 7mm 8mm 7mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Segoe UI", Tahoma, "Noto Sans Arabic", Arial, sans-serif;
+    color: #16233b; background: #eef1f6; margin: 0; padding: 14px;
+    font-size: 9pt; line-height: 1.5;
+  }
+  .toolbar {
+    max-width: 283mm; margin: 0 auto 10px; display: flex; gap: 8px; align-items: center;
+  }
+  .toolbar .hint { color: #5b6b85; font-size: 8.5pt; margin-inline-start: auto; }
+  .btn {
+    display: inline-block; padding: 8px 16px; border-radius: 8px; border: 1px solid #d7dce6;
+    background: #fff; color: #16233b; font: inherit; cursor: pointer; text-decoration: none;
+  }
+  .btn-primary { background: #2f7bff; border-color: #2f7bff; color: #fff; font-weight: 600; }
+
+  .sheet { width: 283mm; margin: 0 auto; background: #fff; padding: 6mm 5mm; }
+
+  .head { display: flex; align-items: flex-start; gap: 10px; border-bottom: 2px solid #16233b; padding-bottom: 6px; margin-bottom: 8px; }
+  .brand {
+    width: 32px; height: 32px; border-radius: 8px; background: #0d1526; color: #fff;
+    display: grid; place-items: center; font-weight: 700; font-size: 10pt; flex: 0 0 auto;
+  }
+  .head h1 { margin: 0; font-size: 13pt; font-weight: 700; }
+  .head p { margin: 1px 0 0; color: #5b6b85; font-size: 8pt; }
+  .head .stamp { margin-inline-start: auto; text-align: center; border: 1px solid #d7dce6; border-radius: 8px; padding: 3px 9px; }
+  .head .stamp small { display: block; color: #5b6b85; font-size: 7pt; }
+  .head .stamp strong { font-size: 9pt; }
+
+  h2 { font-size: 9.5pt; margin: 12px 0 4px; padding-bottom: 3px; border-bottom: 1px solid #e4e9f4; break-after: avoid; }
+
+  table.rep { width: 279mm; table-layout: fixed; border-collapse: collapse; font-size: 6.5pt; line-height: 1.35; }
+  table.rep thead { display: table-header-group; }
+  table.rep th {
+    background: #16233b; color: #fff; font-weight: 600; text-align: right;
+    padding: 2px 3px; border: 1px solid #16233b; word-break: break-word;
+  }
+  table.rep td {
+    padding: 2px 3px; border: 1px solid #e4e9f4; vertical-align: top;
+    word-break: break-word; overflow: hidden;
+  }
+  table.rep tbody tr:nth-child(even) { background: #f7f9fe; }
+  /* A physical disk is a heading over the partitions inside it. */
+  table.rep tbody tr.disk-line td { background: #e8eefa; font-weight: 600; border-top: 1px solid #b9c8e6; }
+  table.rep tr { page-break-inside: avoid; }
+  .mono { font-family: "Consolas", "Courier New", monospace; font-size: 5.8pt; direction: ltr; unicode-bidi: embed; }
+  /* A date is one word: it must never be split across two lines. */
+  .d { white-space: nowrap; }
+  /* "476 GB" is read left to right even on a right-to-left sheet, so the unit
+     stays after the number instead of jumping in front of it. */
+  .size { direction: ltr; unicode-bidi: embed; white-space: nowrap; }
+  .nowrap { white-space: nowrap; }
+  .sub { display: block; color: #5b6b85; font-size: 6pt; }
+  .empty { color: #5b6b85; padding: 8px 2px; }
+
+  @media print {
+    body { background: #fff; padding: 0; }
+    .toolbar { display: none; }
+    .sheet { box-shadow: none; padding: 0; width: auto; }
+    table.rep { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <button class="btn btn-primary" type="button" onclick="window.print()">طباعة / حفظ PDF</button>
+  <a class="btn" href="{{ url_for('assets', **echo) }}">رجوع للقائمة</a>
+  <span class="hint">مقاس A4 بالعرض، ورأس الجدول بيتكرر في أول كل صفحة.</span>
+</div>
+
+<div class="sheet">
+  <div class="head">
+    <div class="brand">IT</div>
+    <div>
+      <h1>{{ 'تقرير الهاردات' if mode == 'disks' else 'تقرير الأجهزة والعهد' }}</h1>
+      <p>
+        {{ filters }} ·
+        {% if mode == 'disks' %}
+          {{ fleet_totals.devices }} جهاز · {{ fleet_totals.disks }} هارد · SSD {{ fleet_totals.ssd }} · HDD {{ fleet_totals.hdd }}
+        {% else %}
+          {{ devices|length }} جهاز · {{ disk_count }} هارد · {{ partition_count }} قسم
+        {% endif %}
+      </p>
+    </div>
+    <div class="stamp">
+      <small>تاريخ التقرير</small>
+      <strong dir="ltr">{{ generated.strftime('%Y-%m-%d %H:%M') }}</strong>
+    </div>
+  </div>
+
+  {% if mode == 'disks' %}
+    <h2>الهاردات ({{ fleet_totals.disks }}) · SSD {{ fleet_totals.ssd }} · HDD {{ fleet_totals.hdd }}{% if fleet_totals.unknown %} · غير معروف {{ fleet_totals.unknown }}{% endif %}</h2>
+    {% if fleet %}
+      <table class="rep storage">
+        <colgroup>
+          <col style="width: 34mm">
+          <col style="width: 26mm">
+          <col style="width: 52mm">
+          <col style="width: 60mm">
+          <col style="width: 22mm">
+          <col style="width: 14mm">
+          <col style="width: 24mm">
+          <col style="width: 32mm">
+          <col style="width: 20mm">
+        </colgroup>
+        <thead>
+          <tr>
+            <th>اسم الجهاز</th>
+            <th>كود الجهاز</th>
+            <th>الموظف</th>
+            <th>الموديل</th>
+            <th>الوسيط</th>
+            <th>الواجهة</th>
+            <th>سعة الهارد</th>
+            <th>الأقسام</th>
+            <th>المتاح</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for disk in fleet %}
+            <tr>
+              <td>{{ disk['asset_name'] }}</td>
+              <td><span class="mono d">{{ disk['asset_tag'] }}</span></td>
+              <td>{{ disk['employee_name'] or 'غير مسند' }}</td>
+              <td>{{ disk['model'] or '—' }}</td>
+              <td>{{ disk['media_label'] }}</td>
+              <td>{{ disk['interface'] or '—' }}</td>
+              <td><span class="size">{{ disk['size_gb']|size }}</span></td>
+              <td>
+                {% if disk['partition_count'] %}
+                  <span class="d" dir="ltr">{{ disk['partition_count'] }} ({{ disk['letters'] }})</span>
+                {% else %}—{% endif %}
+              </td>
+              <td><span class="size">{{ disk['free_gb']|size }}</span></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p style="margin-top:6px;font-size:7pt;color:#5b6b85">
+        إجمالي السعة {{ fleet_totals.capacity|size }} · إجمالي المتاح {{ fleet_totals.free|size }} ·
+        {{ fleet_totals.devices }} جهاز · {{ fleet_totals.partitions }} قسم
+      </p>
+    {% else %}
+      <p class="empty">مفيش هاردات مطابقة للفلتر الحالي.</p>
+    {% endif %}
+  {% else %}
+  <h2>الأجهزة ({{ devices|length }})</h2>
+  {% if devices %}
+    <table class="rep">
+      <colgroup>
+        <col style="width: 14mm">
+        <col style="width: 21mm">
+        <col style="width: 11mm">
+        <col style="width: 12mm">
+        <col style="width: 13mm">
+        <col style="width: 17mm">
+        <col style="width: 14mm">
+        <col style="width: 14mm">
+        <col style="width: 9mm">
+        <col style="width: 12mm">
+        <col style="width: 14mm">
+        <col style="width: 12mm">
+        <col style="width: 14mm">
+        <col style="width: 12mm">
+        <col style="width: 15mm">
+        <col style="width: 18mm">
+        <col style="width: 15mm">
+        <col style="width: 15mm">
+        <col style="width: 15mm">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>كود الجهاز</th>
+          <th>اسم الجهاز</th>
+          <th>النوع</th>
+          <th>الحالة</th>
+          <th>الشركة المصنعة</th>
+          <th>الموديل</th>
+          <th>السيريال</th>
+          <th>المعالج</th>
+          <th>الرام</th>
+          <th>إجمالي الهاردات</th>
+          <th>نظام التشغيل</th>
+          <th>IP</th>
+          <th>MAC</th>
+          <th>المستخدم الحالي</th>
+          <th>تاريخ الشراء</th>
+          <th>الموظف / الإدارة</th>
+          <th>تاريخ التسليم / الحالة</th>
+          <th>أضيف في</th>
+          <th>آخر تعديل</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in devices %}
+          <tr>
+            <td><span class="mono d">{{ d['asset_tag'] }}</span></td>
+            <td>{{ d['name'] }}</td>
+            <td>{{ d['type_label'] }}</td>
+            <td>{{ d['status_label'] }}</td>
+            <td>{{ d['manufacturer'] or '—' }}</td>
+            <td>{{ d['model'] or '—' }}</td>
+            <td><span class="mono">{{ d['serial'] or '—' }}</span></td>
+            <td>{{ d['cpu'] or '—' }}</td>
+            <td><span class="size">{{ d['ram_gb']|size }}</span></td>
+            <td><span class="size">{{ d['disk_gb']|size }}</span></td>
+            <td>{{ d['os_name'] or '—' }}</td>
+            <td><span class="mono">{{ d['ip_address'] or '—' }}</span></td>
+            <td><span class="mono">{{ d['mac_address'] or '—' }}</span></td>
+            <td>{{ d['current_user'] or '—' }}</td>
+            <td><span class="mono d">{{ d['purchase_date'] or '—' }}</span></td>
+            <td>
+              {{ d['employee_name'] or 'غير مسند' }}
+              {% if d['department'] %}<span class="sub">{{ d['department'] }}</span>{% endif %}
+            </td>
+            <td>
+              {% if d['delivered_at'] %}<span class="mono d">{{ d['delivered_at'] }}</span>{% else %}<span class="mono">—</span>{% endif %}
+              <span class="sub">{{ d['handover_label'] }}</span>
+            </td>
+            <td>
+              {% if d['created_at'] %}
+                <span class="mono d">{{ d['created_at'][:10] }}</span>
+                <span class="sub mono">{{ d['created_at'][11:16] }}</span>
+              {% else %}—{% endif %}
+            </td>
+            <td>
+              {% if d['updated_at'] %}
+                <span class="mono d">{{ d['updated_at'][:10] }}</span>
+                <span class="sub mono">{{ d['updated_at'][11:16] }}</span>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">مفيش أجهزة مطابقة للفلتر الحالي.</p>
+  {% endif %}
+
+  <h2>الهاردات والأقسام ({{ disk_count }} هارد · {{ partition_count }} قسم)</h2>
+  {% if storage %}
+    <table class="rep storage">
+      <colgroup>
+        <col style="width: 34mm">
+        <col style="width: 62mm">
+        <col style="width: 34mm">
+        <col style="width: 18mm">
+        <col style="width: 14mm">
+        <col style="width: 14mm">
+        <col style="width: 22mm">
+        <col style="width: 18mm">
+        <col style="width: 22mm">
+        <col style="width: 20mm">
+        <col style="width: 19mm">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>كود الجهاز</th>
+          <th>اسم الجهاز / الموديل</th>
+          <th>النوع</th>
+          <th>الوسيط</th>
+          <th>الحرف</th>
+          <th>النظام</th>
+          <th>سعة الهارد</th>
+          <th>مساحة القسم</th>
+          <th>المتاح</th>
+          <th>المستخدم</th>
+          <th>الواجهة</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in storage %}
+          {% if row['kind'] == 'disk' %}
+            <tr class="disk-line">
+              <td><span class="mono d">{{ row['asset_tag'] }}</span></td>
+              <td>{{ row['asset_name'] }} · {{ row['model'] or 'هارد من غير اسم' }}</td>
+              <td>هارد {{ row['index'] + 1 if row['index'] is not none else '؟' }}</td>
+              <td>{{ row['media_type'] or 'غير معروف' }}</td>
+              <td>—</td>
+              <td>—</td>
+              <td><span class="size">{{ row['capacity']|size }}</span></td>
+              <td>—</td>
+              <td>—</td>
+              <td>—</td>
+              <td>{{ row['interface'] or '—' }}</td>
+            </tr>
+          {% else %}
+            <tr>
+              <td></td>
+              <td>{{ row['label'] or 'قسم' }}</td>
+              <td>قسم</td>
+              <td>—</td>
+              <td><span class="mono">{{ row['letter'] }}</span></td>
+              <td>{{ row['filesystem'] or '—' }}</td>
+              <td>—</td>
+              <td><span class="size">{{ row['size']|size }}</span></td>
+              <td><span class="size">{{ row['free']|size }}</span></td>
+              <td>{{ row['used']|round|int ~ '%' if row['used'] is not none else '—' }}</td>
+              <td></td>
+            </tr>
+          {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">مفيش تفاصيل هاردات للفلتر الحالي (الأجهزة اللي لسه مامشغّلتش السكريبت الجديد مالهاش صفوف هنا).</p>
+  {% endif %}
+  {% endif %}
+</div>
+</body>
+</html>

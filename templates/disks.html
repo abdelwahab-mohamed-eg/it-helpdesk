@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}الهاردات{% endblock %}
+{% block heading %}الهاردات{% endblock %}
+{% block subheading %}
+  {{ totals.disks }} هارد في {{ totals.devices }} جهاز
+{% endblock %}
+{% block actions %}
+  <a class="btn btn-light" href="{{ url_for('disks_print', type=type, employee=employee, media=media) }}"
+     target="_blank" rel="noopener">تقرير للطباعة / PDF</a>
+{% endblock %}
+
+{% block content %}
+<div class="disk-totals headline">
+  <div class="disk-total main">
+    <small>عدد الهاردات</small>
+    <strong>{{ totals.disks }}</strong>
+  </div>
+  <div class="disk-total">
+    <small>عدد SSD</small>
+    <strong>{{ totals.ssd }}</strong>
+  </div>
+  <div class="disk-total">
+    <small>عدد HDD</small>
+    <strong>{{ totals.hdd }}</strong>
+  </div>
+  {% if totals.unknown %}
+    <div class="disk-total">
+      <small>غير معروف</small>
+      <strong>{{ totals.unknown }}</strong>
+    </div>
+  {% endif %}
+  <div class="disk-total">
+    <small>إجمالي السعة</small>
+    <strong dir="ltr">{{ totals.capacity|size }}</strong>
+  </div>
+  <div class="disk-total">
+    <small>إجمالي المتاح</small>
+    <strong dir="ltr">{{ totals.free|size }}</strong>
+  </div>
+</div>
+
+<form class="filter-bar" method="get">
+  <select class="form-select" name="type">
+    <option value="">كل الأنواع</option>
+    {% for key, label in ASSET_TYPES.items() %}
+      <option value="{{ key }}" {% if type == key %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select class="form-select" name="employee" data-picker data-placeholder="كل الموظفين">
+    <option value="">كل الموظفين</option>
+    {% for e in employees %}
+      <option value="{{ e['id'] }}" data-department="{{ e['department'] }}"
+              {% if employee == e['id']|string %}selected{% endif %}>{{ e['full_name'] }} — {{ e['department'] }}</option>
+    {% endfor %}
+  </select>
+  <select class="form-select" name="media">
+    <option value="">SSD و HDD</option>
+    <option value="ssd" {% if media == 'ssd' %}selected{% endif %}>SSD بس</option>
+    <option value="hdd" {% if media == 'hdd' %}selected{% endif %}>HDD بس</option>
+    <option value="unknown" {% if media == 'unknown' %}selected{% endif %}>غير معروف</option>
+  </select>
+  <button class="btn btn-dark" type="submit">تطبيق</button>
+  <a class="btn btn-link" href="{{ url_for('disks') }}">مسح</a>
+</form>
+
+<div class="panel flush">
+  {% if disks %}
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th>الجهاز</th>
+            <th>Asset Tag</th>
+            <th>الموظف</th>
+            <th>الموديل</th>
+            <th>الوسيط</th>
+            <th>سعة الهارد</th>
+            <th>الأقسام</th>
+            <th>المتاح</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for disk in disks %}
+            <tr>
+              <td>
+                <a href="{{ url_for('asset_detail', asset_id=disk['asset_id']) }}">{{ disk['asset_name'] }}</a>
+                <small class="muted d-block">{{ ASSET_TYPES.get(disk['asset_type'], disk['asset_type']) }}</small>
+              </td>
+              <td><span class="tag">{{ disk['asset_tag'] }}</span></td>
+              <td>
+                {% if disk['employee_name'] %}
+                  <a href="{{ url_for('employee_detail', employee_id=disk['employee_id']) }}">{{ disk['employee_name'] }}</a>
+                  <small class="muted d-block">{{ disk['department'] }}</small>
+                {% else %}<span class="muted">غير مسند</span>{% endif %}
+              </td>
+              <td>
+                {{ disk['model'] or '—' }}
+                {% if disk['interface'] %}<small class="muted d-block mono">{{ disk['interface'] }}</small>{% endif %}
+              </td>
+              <td>
+                <span class="disk-media media-{{ (disk['media_type'] or 'unknown')|lower }}">{{ disk['media_label'] }}</span>
+              </td>
+              <td class="nowrap"><span dir="ltr">{{ disk['size_gb']|size }}</span></td>
+              <td>
+                {% if disk['partition_count'] %}
+                  <span class="muted" dir="ltr">{{ disk['partition_count'] }}</span>
+                  <small class="muted d-block mono" dir="ltr">{{ disk['letters'] }}</small>
+                {% else %}<span class="muted">—</span>{% endif %}
+              </td>
+              <td class="nowrap"><span dir="ltr">{{ disk['free_gb']|size }}</span></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty" style="padding: 18px">
+      مفيش هاردات مطابقة للفلتر الحالي.
+      {% if missing %}شغّل <span class="mono">IT-Asset-Report.bat</span> على الأجهزة عشان تتبعت.{% endif %}
+    </p>
+  {% endif %}
+</div>
+
+{% if missing %}
+  <p class="disk-note">
+    {{ missing }} جهاز لسه مامبعتش بيانات الهاردات (شغّل
+    <span class="mono">IT-Asset-Report.bat</span> عليه تاني وهتلاقيه هنا).
+  </p>
+{% endif %}
+<p class="disk-note">
+  عدد SSD و HDD جاي من الويندوز نفسه (Storage provider). لو جهاز مش عارف نوع الهارد
+  بيتحسب «غير معروف» بدل ما نخمّن. المساحات زي ما ويندوز بيحسبها (1 GB = 1024 MB).
+</p>
+{% endblock %}

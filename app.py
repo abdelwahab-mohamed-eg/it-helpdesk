@@ -1,0 +1,2261 @@
+"""IT Helpdesk & Asset Manager.
+
+A small self-hosted helpdesk: employees report problems as tickets, technicians
+work them against an SLA, and every computer, printer and network device in the
+company is tracked as an asset that can be assigned to a person.
+
+Run locally:
+    pip install -r requirements.txt
+    python seed.py        # creates helpdesk.db with demo data
+    python app.py         # http://127.0.0.1:5000
+"""
+
+import hmac
+import json
+import os
+import re
+import secrets
+import tempfile
+import time
+from datetime import datetime, timedelta
+from functools import wraps
+from io import BytesIO
+
+from flask import (
+    Flask,
+    abort,
+    flash,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    session,
+    url_for,
+)
+from werkzeug.security import check_password_hash
+
+import db
+import employee_import
+import export
+import settings
+
+# --------------------------------------------------------------------------- #
+# Domain vocabulary.
+# Keys are stored in the database, values are the Arabic labels shown in the UI.
+# --------------------------------------------------------------------------- #
+TICKET_STATUSES = {
+    "new": "جديد",
+    "in_progress": "قيد التنفيذ",
+    "waiting": "بانتظار رد",
+    "resolved": "تم الحل",
+    "closed": "مغلق",
+}
+OPEN_STATUSES = ("new", "in_progress", "waiting")
+CLOSED_STATUSES = ("resolved", "closed")
+
+PRIORITIES = {"urgent": "عاجل", "high": "عالي", "medium": "متوسط", "low": "منخفض"}
+
+# How long a ticket may stay open, per priority, before it breaches its SLA.
+SLA_HOURS = {"urgent": 4, "high": 8, "medium": 24, "low": 72}
+
+CATEGORIES = {
+    "hardware": "هاردوير",
+    "software": "برامج",
+    "network": "شبكة وإنترنت",
+    "account": "حسابات ودخول",
+    "printer": "طابعات",
+    "other": "أخرى",
+}
+
+ASSET_TYPES = {
+    "laptop": "لابتوب",
+    "desktop": "كمبيوتر مكتبي",
+    "printer": "طابعة",
+    "network": "جهاز شبكة",
+    "monitor": "شاشة",
+    "phone": "هاتف IP",
+    "ups": "UPS",
+    "other": "جهاز آخر",
+}
+
+# Chassis numbers from SMBIOS (Win32_SystemEnclosure.ChassisTypes). The asset
+# agent sends the number and the server turns it into an asset type, so the
+# guess can be corrected in one place.
+LAPTOP_CHASSIS = {8, 9, 10, 14, 30, 31, 32}
+DESKTOP_CHASSIS = {3, 4, 5, 6, 7, 13, 15, 16, 17, 23, 24}
+# Types the agent may set. A printer or a switch someone entered by hand is
+# never turned into a "desktop" by a report.
+HARDWARE_TYPES = ("laptop", "desktop", "other")
+
+# BIOS serials that are not serial numbers at all. They come from white-box
+# machines and virtual machines, and keying on one of them would merge every
+# such PC into a single asset, so they are treated as "no serial".
+PLACEHOLDER_SERIALS = {
+    "",
+    "-",
+    "0",
+    "1",
+    "none",
+    "n/a",
+    "na",
+    "null",
+    "unknown",
+    "not specified",
+    "not applicable",
+    "invalid",
+    "oem",
+    "serial",
+    "serial number",
+    "no serial",
+    "default string",
+    "to be filled by o.e.m.",
+    "to be filled by oem",
+    "system serial number",
+    "chassis serial number",
+    "base board serial number",
+    "0123456789",
+    "1234567890",
+    "00000000",
+    "0000000000",
+}
+
+ASSET_STATUSES = {
+    "in_use": "قيد الاستخدام",
+    "in_stock": "في المخزن",
+    "repair": "تحت الصيانة",
+    "retired": "مستبعد",
+}
+
+# Whether the employee has taken the device and signed for it. A device that is
+# assigned but not handed over still shows on the employee, with the state, so
+# it is clear which receipts are still missing.
+HANDOVER_STATES = {
+    "received": "مستلم",
+    "not_received": "لم يتم التسليم",
+}
+
+
+# How many volumes and physical disks one report may carry. A PC with more than
+# this is not a PC.
+MAX_VOLUMES = 16
+MAX_DISKS = 8
+
+
+# --------------------------------------------------------------------------- #
+# Small helpers
+# --------------------------------------------------------------------------- #
+def now():
+    """Current time without microseconds (the format we store)."""
+    return datetime.now().replace(microsecond=0)
+
+
+def fmt_dt(value):
+    """'2026-12-20 09:14:00' -> '2026-12-20 09:14' for display.
+
+    The timestamp is wrapped in Unicode isolates so a right-to-left page does
+    not reorder the date and time parts.
+    """
+    if not value:
+        return "—"
+    try:
+        text = datetime.fromisoformat(str(value)).strftime("%Y-%m-%d\u00a0%H:%M")
+    except ValueError:
+        return str(value)
+    return f"\u2066{text}\u2069"
+
+
+def human_duration(value):
+    """A bare Arabic duration ('3 ساعات') that templates compose with a prefix."""
+    if not value:
+        return ""
+    try:
+        then = datetime.fromisoformat(str(value))
+    except ValueError:
+        return ""
+    seconds = abs((now() - then).total_seconds())
+    if seconds < 60:
+        return "أقل من دقيقة"
+    if seconds < 3600:
+        n = int(seconds // 60)
+        if n == 1:
+            return "دقيقة"
+        if n == 2:
+            return "دقيقتين"
+        return f"{n} دقائق" if n <= 10 else f"{n} دقيقة"
+    if seconds < 86400:
+        n = int(seconds // 3600)
+        if n == 1:
+            return "ساعة"
+        if n == 2:
+            return "ساعتين"
+        return f"{n} ساعات" if n <= 10 else f"{n} ساعة"
+    n = int(seconds // 86400)
+    if n == 1:
+        return "يوم"
+    if n == 2:
+        return "يومين"
+    return f"{n} أيام" if n <= 10 else f"{n} يوم"
+
+
+def login_required(view):
+    """Every page except the login screen requires a session."""
+
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if g.user is None:
+            return redirect(url_for("login", next=request.path))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def admin_required(view):
+    """Asset and employee management is restricted to the admin role."""
+
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if g.user is None:
+            return redirect(url_for("login", next=request.path))
+        if g.user["role"] != "admin":
+            abort(403)
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def clean_text(value):
+    """Collapse whitespace: '  Ali   Khaled ' becomes 'Ali Khaled'."""
+    return " ".join((value or "").split())
+
+
+def subject_from(description, limit=70):
+    """A short ticket subject taken from the first line the employee typed."""
+    text = description.strip()
+    if not text:
+        return "طلب دعم فني"
+    first = text.splitlines()[0].strip()
+    if len(first) > limit:
+        first = first[: limit - 1].rstrip() + "…"
+    return first or "طلب دعم فني"
+
+
+# Delivery dates arrive from a browser date field, and that field is not as
+# predictable as it looks: the native control posts YYYY-MM-DD when a date is
+# picked from the calendar, but typing into its segments on a non-English
+# Windows produces a different, sometimes valid and wrong, date. The field is a
+# text box instead, and every shape below is read, so what a person types is
+# either understood or reported - never silently turned into another day.
+DATE_FORMATS = (
+    "%Y-%m-%d",
+    "%d/%m/%Y",
+    "%d-%m-%Y",
+    "%d.%m.%Y",
+    "%Y/%m/%d",
+    "%d%m%Y",
+    "%Y%m%d",
+    "%m/%d/%Y",
+    "%d/%m/%y",
+    "%d-%m-%y",
+)
+
+# Arabic-Indic and Persian digits, so "٢٠/١٢/٢٠٢٦" is the same as "20/12/2026".
+DIGIT_TRANSLATION = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"
+)
+
+
+def parse_delivery_date(value):
+    """A delivery date as YYYY-MM-DD, or (None, message when it cannot be read)."""
+    text = (value or "").strip()
+    if not text:
+        return None, None
+    text = text.translate(DIGIT_TRANSLATION).strip()
+    # A date that carries a time ("2026-12-20 14:30", "2026-12-20T14:30").
+    text = text.replace("T", " ").split(" ")[0].strip()
+    for fmt in DATE_FORMATS:
+        try:
+            parsed = datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+        if not (1990 <= parsed.year <= 2099):
+            return None, f"تاريخ التسليم مش منطقي: {text}"
+        return parsed.isoformat(), None
+    return None, "تاريخ التسليم مش مفهوم. اكتبه كده: 2026-12-20 أو 20/12/2026"
+
+
+def fmt_size(gb):
+    """A size kept in GB shown in GB or TB: 476 GB, 953 GB, 1.5 TB."""
+    if gb is None:
+        return "—"
+    try:
+        value = float(gb)
+    except (TypeError, ValueError):
+        return "—"
+    if value <= 0:
+        return "—"
+    if value >= 1000:
+        text = f"{value / 1000:.2f}".rstrip("0").rstrip(".")
+        return f"{text} TB"
+    if value >= 10:
+        return f"{value:.0f} GB"
+    return f"{value:.1f} GB"
+
+
+def parse_volumes(raw):
+    """The volumes a report carries, or None when it carries no list at all."""
+    if not isinstance(raw, list):
+        return None
+
+    def text(item, key, limit):
+        value = item.get(key)
+        if value is None:
+            return None
+        cleaned = clean_text(str(value))[:limit]
+        return cleaned or None
+
+    def number(item, key, digits=1):
+        value = item.get(key)
+        if value in (None, ""):
+            return None
+        try:
+            return round(float(value), digits)
+        except (TypeError, ValueError):
+            return None
+
+    volumes = []
+    for item in raw[:MAX_VOLUMES]:
+        if not isinstance(item, dict):
+            continue
+        letter = (clean_text(str(item.get("letter") or ""))[:12]).upper()
+        if not letter:
+            continue
+        index = number(item, "disk_index", 0)
+        volumes.append(
+            {
+                "letter": letter,
+                "label": text(item, "label", 80),
+                "filesystem": text(item, "filesystem", 20),
+                "size_gb": number(item, "size_gb"),
+                "free_gb": number(item, "free_gb"),
+                "disk_index": int(index) if index is not None else None,
+                "disk_model": text(item, "disk_model", 120),
+            }
+        )
+    return volumes
+
+
+def parse_disks(raw):
+    """The physical disks a report carries, or None when it carries none."""
+    if not isinstance(raw, list):
+        return None
+
+    def number(item, key, digits=1):
+        value = item.get(key)
+        if value in (None, ""):
+            return None
+        try:
+            return round(float(value), digits)
+        except (TypeError, ValueError):
+            return None
+
+    disks = []
+    for item in raw[:MAX_DISKS]:
+        if not isinstance(item, dict):
+            continue
+        index = number(item, "index", 0)
+        model = clean_text(str(item.get("model") or ""))[:120] or None
+        interface = clean_text(str(item.get("interface") or ""))[:20] or None
+        size = number(item, "size_gb")
+        if index is None and not model:
+            continue
+        # SSD or HDD as the storage provider reports it. Anything else stays
+        # unknown: a guess from the model name would be wrong often enough to
+        # be worse than saying we do not know.
+        media = clean_text(str(item.get("media_type") or "")).upper()
+        disks.append(
+            {
+                "disk_index": int(index) if index is not None else None,
+                "model": model,
+                "interface": interface,
+                "media_type": media if media in ("SSD", "HDD") else None,
+                "size_gb": size,
+            }
+        )
+    return disks
+
+
+def group_disks(disks, volumes):
+    """The volumes of a machine arranged under the physical disk they sit on.
+
+    A 500 GB disk showing a 476 GB partition is confusing on its own, so each
+    disk keeps its own capacity line and its partitions sit under it. A machine
+    whose agent has not sent its disks yet still groups: the disk is rebuilt
+    from what its volumes say, with the capacity left open until it reports.
+    """
+    groups = []
+    by_index = {}
+
+    def new_group(index, model, interface, size_gb, known, media_type=None):
+        group = {
+            "index": index,
+            "model": model,
+            "interface": interface,
+            "media_type": media_type,
+            "size_gb": size_gb,
+            "known": known,
+            "volumes": [],
+            "partition_total": None,
+            "free_total": None,
+        }
+        groups.append(group)
+        if index is not None and index not in by_index:
+            by_index[index] = group
+        return group
+
+    for disk in disks:
+        new_group(
+            disk.get("disk_index", disk.get("index")),
+            disk["model"],
+            disk["interface"],
+            disk["size_gb"],
+            True,
+            disk.get("media_type"),
+        )
+
+    for volume in volumes:
+        index = volume["disk_index"]
+        group = by_index.get(index) if index is not None else None
+        if group is None:
+            group = new_group(index, volume["disk_model"], None, None, False)
+        group["volumes"].append(volume)
+
+    for group in groups:
+        group["volumes"].sort(key=lambda volume: volume["letter"] or "")
+        sizes = [volume["size_gb"] for volume in group["volumes"] if volume["size_gb"]]
+        frees = [volume["free_gb"] for volume in group["volumes"] if volume["free_gb"] is not None]
+        group["partition_total"] = round(sum(sizes), 1) if sizes else None
+        group["free_total"] = round(sum(frees), 1) if frees else None
+
+    # A disk with an index sorts by it; one we only know by name goes last.
+    groups.sort(key=lambda group: (group["index"] is None, group["index"] or 0))
+
+    known = [group for group in groups if group["known"]]
+    totals = {
+        "disks": len(groups),
+        "known_disks": len(known),
+        # The machine's real capacity: the sum of the physical disks it reports.
+        "capacity": round(sum(group["size_gb"] or 0 for group in known), 1) if known else None,
+        "partitions": round(sum(volume["size_gb"] or 0 for volume in volumes), 1)
+        if volumes
+        else None,
+        "free": round(sum(volume["free_gb"] or 0 for volume in volumes), 1)
+        if volumes
+        else None,
+    }
+    return groups, totals
+
+
+def asset_type_from_chassis(value):
+    """Turn the SMBIOS chassis number into one of the asset types."""
+    try:
+        chassis = int(value)
+    except (TypeError, ValueError):
+        return "other"
+    if chassis in LAPTOP_CHASSIS:
+        return "laptop"
+    if chassis in DESKTOP_CHASSIS:
+        return "desktop"
+    return "other"
+
+
+def serial_key(value):
+    """Serial numbers compare without case, spaces or punctuation."""
+    return "".join(ch for ch in clean_text(value).lower() if ch.isalnum())
+
+
+def usable_serial(value):
+    """The serial number, or '' when the machine reports a placeholder."""
+    serial = clean_text(value)
+    if not serial or len(serial) < 3:
+        return ""
+    if serial.lower() in PLACEHOLDER_SERIALS:
+        return ""
+    return serial
+
+
+def free_asset_tag(conn, preferred):
+    """The machine name as the asset tag when it is free, else AST-####."""
+    candidate = clean_text(preferred)[:40]
+    if candidate:
+        taken = conn.execute(
+            "SELECT 1 FROM assets WHERE lower(asset_tag) = lower(?)", (candidate,)
+        ).fetchone()
+        if taken is None:
+            return candidate
+    numbers = []
+    for row in conn.execute(
+        "SELECT substr(asset_tag, 5) AS n FROM assets WHERE asset_tag LIKE 'AST-%'"
+    ):
+        if (row["n"] or "").isdigit():
+            numbers.append(int(row["n"]))
+    number = max(numbers) + 1 if numbers else 1
+    while True:
+        tag = f"AST-{number:04d}"
+        if conn.execute("SELECT 1 FROM assets WHERE asset_tag = ?", (tag,)).fetchone() is None:
+            return tag
+        number += 1
+
+
+def ticket_or_404(ticket_id):
+    row = db.get_db().execute(
+        """
+        SELECT t.*, COALESCE(e.full_name, t.reported_name) AS requester_name,
+               e.department, e.email AS requester_email,
+               u.full_name AS technician_name
+        FROM tickets t
+        LEFT JOIN employees e ON e.id = t.requester_id
+        LEFT JOIN users u     ON u.id = t.technician_id
+        WHERE t.id = ?
+        """,
+        (ticket_id,),
+    ).fetchone()
+    if row is None:
+        abort(404)
+    return row
+
+
+def asset_filters(args):
+    """The device list's filters, as (SQL conditions, parameters, echo).
+
+    The list page, the Excel export and the printable report all read the same
+    filters through here, so an export always matches the list it was started
+    from - including the case where no filter is set and everything is exported.
+    """
+    conditions, params = [], []
+    q = (args.get("q") or "").strip()
+    type_ = args.get("type") or ""
+    status = args.get("status") or ""
+    assigned = args.get("assigned") or ""
+
+    if q:
+        conditions.append(
+            "(a.asset_tag LIKE ? OR a.name LIKE ? OR a.serial LIKE ? OR e.full_name LIKE ?"
+            " OR a.hostname LIKE ?)"
+        )
+        like = f"%{q}%"
+        params += [like, like, like, like, like]
+    if type_ in ASSET_TYPES:
+        conditions.append("a.type = ?")
+        params.append(type_)
+    if status in ASSET_STATUSES:
+        conditions.append("a.status = ?")
+        params.append(status)
+    if assigned == "yes":
+        conditions.append("a.employee_id IS NOT NULL")
+    elif assigned == "no":
+        conditions.append("a.employee_id IS NULL")
+
+    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    echo = {"q": q, "type": type_, "status": status, "assigned": assigned}
+    return where, params, echo
+
+
+def filter_summary(echo):
+    """The active filters in words, for the header of the printed report."""
+    parts = []
+    if echo["q"]:
+        parts.append(f"بحث: {echo['q']}")
+    if echo["type"] in ASSET_TYPES:
+        parts.append(f"النوع: {ASSET_TYPES[echo['type']]}")
+    if echo["status"] in ASSET_STATUSES:
+        parts.append(f"الحالة: {ASSET_STATUSES[echo['status']]}")
+    if echo["assigned"] == "yes":
+        parts.append("مسند لموظف")
+    elif echo["assigned"] == "no":
+        parts.append("غير مسند")
+    return " · ".join(parts) if parts else "كل الأجهزة (بدون فلتر)"
+
+
+def asset_export_rows(conn, echo):
+    """Every device the filters match, with its employee, plus its volumes.
+
+    No LIMIT: the list page shows the first 300 rows to stay quick, but a report
+    of the register is only useful if it carries the whole register.
+    """
+    where, params, _ = asset_filters(echo)
+    devices = conn.execute(
+        f"""
+        SELECT a.*, e.full_name AS employee_name, e.department AS department
+        FROM assets a
+        LEFT JOIN employees e ON e.id = a.employee_id
+        {where}
+        ORDER BY a.asset_tag
+        """,
+        params,
+    ).fetchall()
+
+    volumes = conn.execute(
+        f"""
+        SELECT v.*, a.asset_tag AS asset_tag, a.name AS asset_name
+        FROM asset_volumes v
+        JOIN assets a ON a.id = v.asset_id
+        LEFT JOIN employees e ON e.id = a.employee_id
+        {where}
+        ORDER BY a.asset_tag, v.letter
+        """,
+        params,
+    ).fetchall()
+
+    disks = conn.execute(
+        f"""
+        SELECT d.*, a.asset_tag AS asset_tag, a.name AS asset_name
+        FROM asset_disks d
+        JOIN assets a ON a.id = d.asset_id
+        LEFT JOIN employees e ON e.id = a.employee_id
+        {where}
+        ORDER BY a.asset_tag, d.disk_index
+        """,
+        params,
+    ).fetchall()
+    return devices, disks, volumes
+
+
+def disks_and_volumes_by_asset(disks, volumes):
+    """The disk and volume rows of a report, bucketed by the device they belong to."""
+    disks_by_asset, volumes_by_asset = {}, {}
+    for disk in disks:
+        disks_by_asset.setdefault(disk["asset_id"], []).append(dict(disk))
+    for volume in volumes:
+        volumes_by_asset.setdefault(volume["asset_id"], []).append(dict(volume))
+    return disks_by_asset, volumes_by_asset
+
+
+def device_disk_totals(disks, volumes):
+    """{asset_id: totals} - the whole machine's capacity, its partitions and free."""
+    disks_by_asset, volumes_by_asset = disks_and_volumes_by_asset(disks, volumes)
+    totals = {}
+    for asset_id in set(disks_by_asset) | set(volumes_by_asset):
+        _, summary = group_disks(
+            disks_by_asset.get(asset_id, []), volumes_by_asset.get(asset_id, [])
+        )
+        totals[asset_id] = summary
+    return totals
+
+
+def storage_rows(devices, disks, volumes):
+    """Every disk and its partitions as one flat list, device by device.
+
+    A disk row carries the disk's own capacity; the partition rows under it
+    carry their sizes, so the printed sheet adds up: the partitions of a disk
+    are inside its capacity, and the disks add up to the machine.
+    """
+    disks_by_asset, volumes_by_asset = disks_and_volumes_by_asset(disks, volumes)
+
+    rows = []
+    for device in devices:
+        groups, _ = group_disks(
+            disks_by_asset.get(device["id"], []), volumes_by_asset.get(device["id"], [])
+        )
+        for group in groups:
+            rows.append(
+                {
+                    "asset_tag": device["asset_tag"],
+                    "asset_name": device["name"],
+                    "kind": "disk",
+                    "index": group["index"],
+                    "model": group["model"],
+                    "interface": group["interface"],
+                    "media_type": group["media_type"],
+                    "capacity": group["size_gb"],
+                    "known": group["known"],
+                    "letter": None,
+                    "label": None,
+                    "filesystem": None,
+                    "size": None,
+                    "free": None,
+                    "used": None,
+                }
+            )
+            for volume in group["volumes"]:
+                size = volume["size_gb"]
+                free = volume["free_gb"]
+                used = None
+                if size and free is not None:
+                    used = round(max(0.0, min(1.0, (size - free) / size)) * 100, 1)
+                rows.append(
+                    {
+                        "asset_tag": device["asset_tag"],
+                        "asset_name": device["name"],
+                        "kind": "partition",
+                        "index": group["index"],
+                        "model": None,
+                        "interface": None,
+                        "media_type": None,
+                        "capacity": None,
+                        "known": group["known"],
+                        "letter": volume["letter"],
+                        "label": volume["label"],
+                        "filesystem": volume["filesystem"],
+                        "size": size,
+                        "free": free,
+                        "used": used,
+                    }
+                )
+    return rows
+
+
+def export_device(row):
+    """One device as a plain dict with its Arabic labels resolved."""
+    device = dict(row)
+    device["type_label"] = ASSET_TYPES.get(device.get("type"), device.get("type") or "")
+    device["status_label"] = ASSET_STATUSES.get(device.get("status"), device.get("status") or "")
+    device["handover_label"] = HANDOVER_STATES.get(
+        device.get("handover_state"), HANDOVER_STATES["not_received"]
+    )
+    return device
+
+
+DISK_MEDIA = {"ssd": "SSD", "hdd": "HDD", "unknown": "غير معروف"}
+
+
+def fleet_filters(args):
+    """The filters of the disks page: device type, employee, and SSD/HDD."""
+    conditions, params = [], []
+    type_ = args.get("type") or ""
+    employee = (args.get("employee") or "").strip()
+    media = args.get("media") or ""
+
+    if type_ in ASSET_TYPES:
+        conditions.append("a.type = ?")
+        params.append(type_)
+    if employee.isdigit():
+        conditions.append("a.employee_id = ?")
+        params.append(int(employee))
+    if media == "ssd":
+        conditions.append("d.media_type = 'SSD'")
+    elif media == "hdd":
+        conditions.append("d.media_type = 'HDD'")
+    elif media == "unknown":
+        conditions.append("(d.media_type IS NULL OR d.media_type NOT IN ('SSD', 'HDD'))")
+
+    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    echo = {"type": type_, "employee": employee, "media": media}
+    return where, params, echo
+
+
+def fleet_filter_summary(echo):
+    """The active filters of the disks page in words."""
+    parts = []
+    if echo["type"] in ASSET_TYPES:
+        parts.append(f"النوع: {ASSET_TYPES[echo['type']]}")
+    if echo["employee"].isdigit():
+        parts.append("موظف محدد")
+    if echo["media"] in DISK_MEDIA:
+        parts.append(f"الوسيط: {DISK_MEDIA[echo['media']]}")
+    return " · ".join(parts) if parts else "كل الهاردات (بدون فلتر)"
+
+
+def fleet_rows(conn, echo):
+    """Every physical disk in the fleet, with its device, its holder and its partitions.
+
+    One row per disk, not per partition: this is the page that answers "how many
+    disks do we have, how many are SSD, and how much room is left".
+    """
+    where, params, _ = fleet_filters(echo)
+    rows = conn.execute(
+        f"""
+        SELECT d.id, d.asset_id, d.disk_index, d.model, d.interface, d.media_type,
+               d.size_gb, a.asset_tag, a.name AS asset_name, a.type AS asset_type,
+               a.status AS asset_status,
+               e.id AS employee_id, e.full_name AS employee_name, e.department,
+               (SELECT COUNT(*) FROM asset_volumes v
+                 WHERE v.asset_id = d.asset_id AND v.disk_index IS d.disk_index) AS partition_count,
+               (SELECT GROUP_CONCAT(v.letter, ', ') FROM asset_volumes v
+                 WHERE v.asset_id = d.asset_id AND v.disk_index IS d.disk_index) AS letters,
+               (SELECT SUM(v.free_gb) FROM asset_volumes v
+                 WHERE v.asset_id = d.asset_id AND v.disk_index IS d.disk_index) AS free_gb,
+               (SELECT SUM(v.size_gb) FROM asset_volumes v
+                 WHERE v.asset_id = d.asset_id AND v.disk_index IS d.disk_index) AS partition_gb
+        FROM asset_disks d
+        JOIN assets a ON a.id = d.asset_id
+        LEFT JOIN employees e ON e.id = a.employee_id
+        {where}
+        ORDER BY a.asset_tag, d.disk_index
+        """,
+        params,
+    ).fetchall()
+
+    disks = [dict(row) for row in rows]
+    for disk in disks:
+        disk["media_label"] = DISK_MEDIA.get(
+            (disk["media_type"] or "").lower(), DISK_MEDIA["unknown"]
+        )
+    totals = {
+        "disks": len(disks),
+        "ssd": sum(1 for disk in disks if disk["media_type"] == "SSD"),
+        "hdd": sum(1 for disk in disks if disk["media_type"] == "HDD"),
+        "unknown": sum(1 for disk in disks if disk["media_type"] not in ("SSD", "HDD")),
+        "capacity": round(sum(disk["size_gb"] or 0 for disk in disks), 1) or None,
+        "free": round(sum(disk["free_gb"] or 0 for disk in disks), 1)
+        if any(disk["free_gb"] is not None for disk in disks)
+        else None,
+        "partitions": sum(disk["partition_count"] or 0 for disk in disks),
+        "devices": len({disk["asset_id"] for disk in disks}),
+    }
+    return disks, totals
+
+
+def devices_without_disks(conn):
+    """How many devices have not sent a disk report yet."""
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS n FROM assets a
+         WHERE NOT EXISTS (SELECT 1 FROM asset_disks d WHERE d.asset_id = a.id)
+        """
+    ).fetchone()
+    return row["n"] if row else 0
+
+
+# --------------------------------------------------------------------------- #
+# Application factory
+# --------------------------------------------------------------------------- #
+def create_app():
+    app = Flask(__name__)
+    # Host, port, database and secret key live in config.ini / environment variables.
+    cfg = settings.load()
+    app.config.from_mapping(SECRET_KEY=cfg.secret_key, DATABASE=cfg.database)
+    db.init_app(app)
+    # A database created by an earlier version gets the new columns on start-up,
+    # so `git pull && docker compose up -d --build` needs no manual migration
+    # step. The change is additive: no row is rewritten or dropped.
+    added = db.migrate(cfg.database)
+    if added:
+        # Printed, not logged, so it shows up in `docker compose logs`.
+        print(f"Database migrated (added): {', '.join(added)}", flush=True)
+
+    # The asset agent's shared token exists from the first start, so
+    # `manage_agent_token.py --show` always has something to print. It is never
+    # printed here: the container log is not the place for a secret.
+    db.ensure_agent_token(cfg.database)
+
+    # Make the current user and the label dictionaries available to templates.
+    @app.before_request
+    def load_user():
+        user_id = session.get("user_id")
+        g.user = None
+        if user_id is not None:
+            g.user = db.get_db().execute(
+                "SELECT * FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            if g.user is None:
+                session.clear()
+
+    @app.context_processor
+    def inject_globals():
+        return {
+            "TICKET_STATUSES": TICKET_STATUSES,
+            "PRIORITIES": PRIORITIES,
+            "CATEGORIES": CATEGORIES,
+            "ASSET_TYPES": ASSET_TYPES,
+            "ASSET_STATUSES": ASSET_STATUSES,
+            "HANDOVER_STATES": HANDOVER_STATES,
+            "TODAY_ISO": now().date().isoformat(),
+            "OPEN_STATUSES": OPEN_STATUSES,
+        }
+
+    app.jinja_env.filters["dt"] = fmt_dt
+    app.jinja_env.filters["dur"] = human_duration
+    app.jinja_env.filters["size"] = fmt_size
+
+    # ---------------------------------------------------------------- auth
+    @app.route("/login", methods=("GET", "POST"))
+    def login():
+        if g.user is not None:
+            return redirect(url_for("dashboard"))
+        if request.method == "POST":
+            username = request.form.get("username", "").strip()
+            password = request.form.get("password", "")
+            row = db.get_db().execute(
+                "SELECT * FROM users WHERE username = ?", (username,)
+            ).fetchone()
+            if row is None or not check_password_hash(row["password_hash"], password):
+                flash("اسم المستخدم أو كلمة المرور غير صحيحة", "danger")
+            else:
+                session.clear()
+                session["user_id"] = row["id"]
+                return redirect(request.args.get("next") or url_for("dashboard"))
+        return render_template("login.html")
+
+    @app.route("/logout", methods=("POST",))
+    def logout():
+        session.clear()
+        return redirect(url_for("login"))
+
+    # ---------------------------------------------- employee self-service
+    # The public request page is open to everyone on the office network, so it
+    # keeps a small per-address limit in memory. That is not a security
+    # control: it only stops a stuck script or an over-eager user from
+    # flooding the queue. Everything here works with the internet down - the
+    # browser and the app are both on the LAN.
+    request_hits = {}
+
+    def over_request_limit(ip):
+        window = app.config.get("PUBLIC_REQUEST_WINDOW_SECONDS", 3600)
+        limit = app.config.get("PUBLIC_REQUEST_LIMIT", 5)
+        cutoff = time.time() - window
+        recent = [seen for seen in request_hits.get(ip, []) if seen > cutoff]
+        request_hits[ip] = recent
+        return len(recent) >= limit
+
+    def remember_request(ip):
+        request_hits.setdefault(ip, []).append(time.time())
+
+    @app.route("/request", methods=("GET", "POST"))
+    def public_request():
+        """Open a ticket without an account: the desktop-shortcut page."""
+        # A signed-in technician has the full form; this one is for employees.
+        if g.user is not None:
+            return redirect(url_for("ticket_new"))
+
+        if request.method == "GET":
+            return render_template("request.html", form={}, errors=[])
+
+        form = request.form
+        full_name = clean_text(form.get("full_name"))
+        department = clean_text(form.get("department"))
+        description = (form.get("description") or "").strip()
+        phone = clean_text(form.get("phone"))
+        device = clean_text(form.get("device"))
+        category = form.get("category", "other")
+        if category not in CATEGORIES:
+            category = "other"
+
+        # Honeypot: the field is off-screen, so only a script fills it in.
+        # Answer exactly like a success and store nothing.
+        if (form.get("website") or "").strip():
+            app.logger.info("Public request ignored: honeypot field was filled")
+            return render_template("request_done.html", ref=None, limited=False)
+
+        ip = request.remote_addr or "unknown"
+        if over_request_limit(ip):
+            app.logger.warning("Public request refused: too many requests from %s", ip)
+            return render_template("request_done.html", ref=None, limited=True), 429
+
+        errors = []
+        if not full_name:
+            errors.append("الاسم بالكامل مطلوب")
+        if not department:
+            errors.append("القسم مطلوب")
+        if not description:
+            errors.append("اكتب وصف المشكلة")
+        if errors:
+            return render_template("request.html", form=form, errors=errors)
+
+        conn = db.get_db()
+        # Match the employee by full name so the ticket links to their record
+        # and their assets. Two people with the same name are left unlinked
+        # rather than guessed at; the typed name still shows on the ticket.
+        matches = conn.execute(
+            "SELECT id FROM employees WHERE lower(trim(full_name)) = lower(?)",
+            (full_name,),
+        ).fetchall()
+        requester_id = matches[0]["id"] if len(matches) == 1 else None
+
+        stamp = now()
+        priority = "medium"
+        sla_due = stamp + timedelta(hours=SLA_HOURS[priority])
+        cur = conn.execute(
+            """
+            INSERT INTO tickets (ref, subject, description, category, priority, status,
+                                 requester_id, technician_id, created_at, updated_at,
+                                 sla_due_at, reported_name, reported_department,
+                                 contact_phone, device_label, source)
+            VALUES (?, ?, ?, ?, ?, 'new', ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'portal')
+            """,
+            (
+                "pending",
+                subject_from(description),
+                description,
+                category,
+                priority,
+                requester_id,
+                stamp.isoformat(sep=" "),
+                stamp.isoformat(sep=" "),
+                sla_due.isoformat(sep=" "),
+                full_name,
+                department,
+                phone,
+                device,
+            ),
+        )
+        # The reference is derived from the row id, e.g. HD-1041.
+        ref = f"HD-{1000 + cur.lastrowid}"
+        conn.execute("UPDATE tickets SET ref = ? WHERE id = ?", (ref, cur.lastrowid))
+        conn.commit()
+        remember_request(ip)
+        app.logger.info("Public request %s created from %s", ref, ip)
+        return render_template("request_done.html", ref=ref, limited=False)
+
+    # --------------------------------------------------- asset agent (no login)
+    # Every Windows PC runs one .bat (deploy/agent) that posts its hardware
+    # details here. It carries a shared token instead of a session, so the same
+    # endpoint works from a GPO start-up script with nobody logged in. The token
+    # is created on first start and printed by manage_agent_token.py --show.
+    @app.route("/api/asset/report", methods=("POST",))
+    def api_asset_report():
+        conn = db.get_db()
+        expected = db.agent_token(conn)
+        supplied = (request.headers.get("X-Asset-Token") or "").strip()
+        if not supplied:
+            authorization = (request.headers.get("Authorization") or "").strip()
+            if authorization.lower().startswith("bearer "):
+                supplied = authorization[7:].strip()
+        if not expected or not supplied or not hmac.compare_digest(supplied, expected):
+            app.logger.warning(
+                "Asset report refused: bad or missing token from %s", request.remote_addr
+            )
+            return (
+                jsonify(
+                    ok=False,
+                    error="bad_token",
+                    message="التوكن غير صحيح أو غير موجود. راجع سطر ASSET_TOKEN في الملف.",
+                ),
+                401,
+            )
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return (
+                jsonify(ok=False, error="bad_json", message="الطلب لازم يكون JSON صحيح"),
+                400,
+            )
+
+        def text_field(name, limit=160):
+            value = payload.get(name)
+            if value is None:
+                return None
+            text = clean_text(str(value))
+            return text[:limit] if text else None
+
+        def number_field(name, digits=1):
+            value = payload.get(name)
+            if value is None or value == "":
+                return None
+            try:
+                return round(float(value), digits)
+            except (TypeError, ValueError):
+                return None
+
+        hostname = text_field("hostname", 80)
+        if not hostname:
+            return (
+                jsonify(
+                    ok=False,
+                    error="hostname_required",
+                    message="اسم الجهاز (hostname) مطلوب",
+                ),
+                400,
+            )
+
+        chassis = number_field("chassis_type", 0)
+        hardware = {
+            "hostname": hostname,
+            "manufacturer": text_field("manufacturer", 120),
+            "model": text_field("model", 120),
+            "chassis_type": int(chassis) if chassis is not None else None,
+            "cpu": text_field("cpu", 160),
+            "ram_gb": number_field("ram_gb"),
+            "disk_gb": number_field("disk_gb"),
+            "os_name": text_field("os_name", 160),
+            "ip_address": text_field("ip_address", 60),
+            "mac_address": text_field("mac_address", 40),
+            "current_user": text_field("current_user", 120),
+        }
+        serial = usable_serial(payload.get("serial"))
+        asset_type = asset_type_from_chassis(hardware["chassis_type"])
+        stamp = now().isoformat(sep=" ")
+
+        # Find the row this PC already has: by serial first (case-insensitive),
+        # then by the hostname, then by a hand-entered tag or name that is the
+        # machine name. The last one is what stops a PC someone typed in by hand
+        # from being created a second time.
+        existing = None
+        if serial:
+            existing = conn.execute(
+                "SELECT * FROM assets WHERE lower(trim(serial)) = lower(?) ORDER BY id LIMIT 1",
+                (serial,),
+            ).fetchone()
+        if existing is None:
+            existing = conn.execute(
+                "SELECT * FROM assets WHERE lower(trim(hostname)) = lower(?) ORDER BY id LIMIT 1",
+                (hostname,),
+            ).fetchone()
+        if existing is None and serial:
+            # A serial someone typed as "SN 4821 XZ" is the same machine as
+            # "sn-4821-xz"; compare without spaces and punctuation.
+            wanted = serial_key(serial)
+            if wanted:
+                for row in conn.execute(
+                    "SELECT * FROM assets WHERE serial IS NOT NULL AND trim(serial) <> ''"
+                ):
+                    if serial_key(row["serial"]) == wanted:
+                        existing = row
+                        break
+        if existing is None:
+            existing = conn.execute(
+                """
+                SELECT * FROM assets
+                 WHERE lower(trim(asset_tag)) = lower(?)
+                    OR lower(trim(name)) = lower(?)
+                 ORDER BY id LIMIT 1
+                """,
+                (hostname, hostname),
+            ).fetchone()
+
+        if existing is None:
+            asset_tag = free_asset_tag(conn, hostname)
+            cur = conn.execute(
+                """
+                INSERT INTO assets (asset_tag, name, type, serial, employee_id, location,
+                                    status, purchase_date, notes, created_at, updated_at,
+                                    hostname, manufacturer, model, chassis_type, cpu, ram_gb,
+                                    disk_gb, os_name, ip_address, mac_address, current_user,
+                                    last_report_at)
+                VALUES (?, ?, ?, ?, NULL, NULL, 'in_use', NULL, NULL, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    asset_tag,
+                    hostname,
+                    asset_type,
+                    serial or None,
+                    stamp,
+                    stamp,
+                    hardware["hostname"],
+                    hardware["manufacturer"],
+                    hardware["model"],
+                    hardware["chassis_type"],
+                    hardware["cpu"],
+                    hardware["ram_gb"],
+                    hardware["disk_gb"],
+                    hardware["os_name"],
+                    hardware["ip_address"],
+                    hardware["mac_address"],
+                    hardware["current_user"],
+                    stamp,
+                ),
+            )
+            asset_id = cur.lastrowid
+            action = "created"
+            app.logger.info(
+                "Asset %s created by a report from %s (%s)", asset_tag, hostname, request.remote_addr
+            )
+        else:
+            asset_id = existing["id"]
+            asset_tag = existing["asset_tag"]
+            # What a person set stays: the employee, the location, the status,
+            # the notes, the tag, the name, and a serial or type typed by hand.
+            kept_serial = clean_text(existing["serial"]) or serial or None
+            kept_type = asset_type if existing["type"] in HARDWARE_TYPES else existing["type"]
+            conn.execute(
+                """
+                UPDATE assets
+                   SET serial = ?, type = ?, hostname = ?, manufacturer = ?, model = ?,
+                       chassis_type = ?, cpu = ?, ram_gb = ?, disk_gb = ?, os_name = ?,
+                       ip_address = ?, mac_address = ?, current_user = ?,
+                       last_report_at = ?, updated_at = ?
+                 WHERE id = ?
+                """,
+                (
+                    kept_serial,
+                    kept_type,
+                    hardware["hostname"],
+                    hardware["manufacturer"],
+                    hardware["model"],
+                    hardware["chassis_type"],
+                    hardware["cpu"],
+                    hardware["ram_gb"],
+                    hardware["disk_gb"],
+                    hardware["os_name"],
+                    hardware["ip_address"],
+                    hardware["mac_address"],
+                    hardware["current_user"],
+                    stamp,
+                    stamp,
+                    asset_id,
+                ),
+            )
+            action = "updated"
+            app.logger.info(
+                "Asset %s refreshed by a report from %s (%s)",
+                asset_tag,
+                hostname,
+                request.remote_addr,
+            )
+
+        # The disks and their volumes replace the previous rows as a set: a disk
+        # that was removed from the machine must not linger on the page. A client
+        # that does not send the key (an older .bat) leaves what is stored alone.
+        disks = parse_disks(payload.get("disks"))
+        if disks is not None:
+            conn.execute("DELETE FROM asset_disks WHERE asset_id = ?", (asset_id,))
+            for disk in disks:
+                conn.execute(
+                    """
+                    INSERT INTO asset_disks (asset_id, disk_index, model, interface,
+                                             media_type, size_gb, reported_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        asset_id,
+                        disk["disk_index"],
+                        disk["model"],
+                        disk["interface"],
+                        disk["media_type"],
+                        disk["size_gb"],
+                        stamp,
+                    ),
+                )
+
+        volumes = parse_volumes(payload.get("volumes"))
+        if volumes is not None:
+            conn.execute("DELETE FROM asset_volumes WHERE asset_id = ?", (asset_id,))
+            for volume in volumes:
+                conn.execute(
+                    """
+                    INSERT INTO asset_volumes (asset_id, letter, label, filesystem, size_gb,
+                                               free_gb, disk_index, disk_model, reported_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        asset_id,
+                        volume["letter"],
+                        volume["label"],
+                        volume["filesystem"],
+                        volume["size_gb"],
+                        volume["free_gb"],
+                        volume["disk_index"],
+                        volume["disk_model"],
+                        stamp,
+                    ),
+                )
+        conn.commit()
+
+        return jsonify(
+            ok=True,
+            action=action,
+            asset_id=asset_id,
+            asset_tag=asset_tag,
+            hostname=hostname,
+        )
+
+    # ----------------------------------------------------------- dashboard
+    @app.route("/")
+    @login_required
+    def dashboard():
+        conn = db.get_db()
+        placeholders = ",".join("?" for _ in OPEN_STATUSES)
+
+        by_status = {
+            row["status"]: row["n"]
+            for row in conn.execute(
+                f"SELECT status, COUNT(*) AS n FROM tickets WHERE status IN ({placeholders}) GROUP BY status",
+                OPEN_STATUSES,
+            )
+        }
+        by_priority = {
+            row["priority"]: row["n"]
+            for row in conn.execute(
+                f"SELECT priority, COUNT(*) AS n FROM tickets WHERE status IN ({placeholders}) GROUP BY priority",
+                OPEN_STATUSES,
+            )
+        }
+        assets_by_status = {
+            row["status"]: row["n"]
+            for row in conn.execute("SELECT status, COUNT(*) AS n FROM assets GROUP BY status")
+        }
+        per_technician = conn.execute(
+            f"""
+            SELECT u.id, u.full_name,
+                   SUM(CASE WHEN t.status IN ({placeholders}) THEN 1 ELSE 0 END) AS open_count,
+                   COUNT(t.id) AS total_count
+            FROM users u
+            LEFT JOIN tickets t ON t.technician_id = u.id
+            WHERE u.role = 'technician'
+            GROUP BY u.id
+            ORDER BY open_count DESC, u.full_name
+            """,
+            OPEN_STATUSES,
+        ).fetchall()
+
+        stamp = now().isoformat(sep=" ")
+        breaching = conn.execute(
+            f"""
+            SELECT t.*, COALESCE(e.full_name, t.reported_name) AS requester_name, u.full_name AS technician_name
+            FROM tickets t
+            LEFT JOIN employees e ON e.id = t.requester_id
+            LEFT JOIN users u     ON u.id = t.technician_id
+            WHERE t.status IN ({placeholders}) AND t.sla_due_at < ?
+            ORDER BY t.sla_due_at ASC
+            """,
+            (*OPEN_STATUSES, stamp),
+        ).fetchall()
+
+        recent = conn.execute(
+            """
+            SELECT t.*, COALESCE(e.full_name, t.reported_name) AS requester_name, u.full_name AS technician_name
+            FROM tickets t
+            LEFT JOIN employees e ON e.id = t.requester_id
+            LEFT JOIN users u     ON u.id = t.technician_id
+            ORDER BY t.updated_at DESC
+            LIMIT 6
+            """
+        ).fetchall()
+
+        totals = conn.execute(
+            """
+            SELECT (SELECT COUNT(*) FROM tickets)            AS tickets_total,
+                   (SELECT COUNT(*) FROM tickets WHERE status IN ('resolved', 'closed')) AS tickets_closed,
+                   (SELECT COUNT(*) FROM assets)             AS assets_total,
+                   (SELECT COUNT(*) FROM employees)          AS employees_total
+            """
+        ).fetchone()
+
+        open_total = sum(by_status.values())
+        return render_template(
+            "dashboard.html",
+            by_status=by_status,
+            by_priority=by_priority,
+            assets_by_status=assets_by_status,
+            per_technician=per_technician,
+            breaching=breaching,
+            recent=recent,
+            totals=totals,
+            open_total=open_total,
+            max_priority=max(by_priority.values()) if by_priority else 1,
+        )
+
+    # ------------------------------------------------------------- tickets
+    @app.route("/tickets")
+    @login_required
+    def tickets():
+        conn = db.get_db()
+        filters = []
+        args = []
+
+        q = request.args.get("q", "").strip()
+        status = request.args.get("status", "")
+        priority = request.args.get("priority", "")
+        technician = request.args.get("technician", "")
+        sla = request.args.get("sla", "")
+
+        if q:
+            filters.append(
+                "(t.subject LIKE ? OR t.description LIKE ? OR t.ref LIKE ? OR e.full_name LIKE ?)"
+            )
+            like = f"%{q}%"
+            args += [like, like, like, like]
+        if status in TICKET_STATUSES:
+            filters.append("t.status = ?")
+            args.append(status)
+        if priority in PRIORITIES:
+            filters.append("t.priority = ?")
+            args.append(priority)
+        if technician:
+            if technician == "unassigned":
+                filters.append("t.technician_id IS NULL")
+            elif technician.isdigit():
+                filters.append("t.technician_id = ?")
+                args.append(int(technician))
+        if sla == "breach":
+            filters.append(
+                f"t.status IN ({','.join('?' for _ in OPEN_STATUSES)}) AND t.sla_due_at < ?"
+            )
+            args += list(OPEN_STATUSES) + [now().isoformat(sep=" ")]
+
+        where = ("WHERE " + " AND ".join(filters)) if filters else ""
+        rows = conn.execute(
+            f"""
+            SELECT t.*, COALESCE(e.full_name, t.reported_name) AS requester_name, u.full_name AS technician_name
+            FROM tickets t
+            LEFT JOIN employees e ON e.id = t.requester_id
+            LEFT JOIN users u     ON u.id = t.technician_id
+            {where}
+            ORDER BY
+                CASE t.status WHEN 'new' THEN 0 WHEN 'in_progress' THEN 1
+                              WHEN 'waiting' THEN 2 WHEN 'resolved' THEN 3 ELSE 4 END,
+                CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1
+                                WHEN 'medium' THEN 2 ELSE 3 END,
+                t.updated_at DESC
+            LIMIT 200
+            """,
+            args,
+        ).fetchall()
+
+        technicians = conn.execute(
+            "SELECT id, full_name FROM users WHERE role = 'technician' ORDER BY full_name"
+        ).fetchall()
+
+        return render_template(
+            "tickets.html",
+            tickets=rows,
+            technicians=technicians,
+            q=q,
+            status=status,
+            priority=priority,
+            technician=technician,
+            sla=sla,
+            stamp=now().isoformat(sep=" "),
+        )
+
+    @app.route("/tickets/new", methods=("GET", "POST"))
+    @login_required
+    def ticket_new():
+        conn = db.get_db()
+        employees = conn.execute(
+            "SELECT id, full_name, department FROM employees ORDER BY full_name"
+        ).fetchall()
+        technicians = conn.execute(
+            "SELECT id, full_name FROM users WHERE role = 'technician' ORDER BY full_name"
+        ).fetchall()
+
+        if request.method == "POST":
+            subject = request.form.get("subject", "").strip()
+            description = request.form.get("description", "").strip()
+            category = request.form.get("category", "other")
+            priority = request.form.get("priority", "medium")
+            requester_id = request.form.get("requester_id") or None
+            technician_id = request.form.get("technician_id") or None
+
+            errors = []
+            if not subject:
+                errors.append("عنوان التذكرة مطلوب")
+            if not description:
+                errors.append("وصف المشكلة مطلوب")
+            if category not in CATEGORIES:
+                errors.append("التصنيف غير صحيح")
+            if priority not in PRIORITIES:
+                errors.append("الأولوية غير صحيحة")
+            if not requester_id:
+                errors.append("اختر الموظف صاحب المشكلة")
+
+            if errors:
+                for message in errors:
+                    flash(message, "danger")
+                return render_template(
+                    "ticket_new.html",
+                    employees=employees,
+                    technicians=technicians,
+                    form=request.form,
+                )
+
+            stamp = now()
+            sla_due = stamp + timedelta(hours=SLA_HOURS[priority])
+            cur = conn.execute(
+                """
+                INSERT INTO tickets (ref, subject, description, category, priority, status,
+                                     requester_id, technician_id, created_at, updated_at, sla_due_at)
+                VALUES (?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?)
+                """,
+                (
+                    "pending",
+                    subject,
+                    description,
+                    category,
+                    priority,
+                    requester_id,
+                    technician_id,
+                    stamp.isoformat(sep=" "),
+                    stamp.isoformat(sep=" "),
+                    sla_due.isoformat(sep=" "),
+                ),
+            )
+            # The reference is derived from the row id, e.g. HD-1041.
+            ref = f"HD-{1000 + cur.lastrowid}"
+            conn.execute("UPDATE tickets SET ref = ? WHERE id = ?", (ref, cur.lastrowid))
+            conn.commit()
+            flash(f"تم إنشاء التذكرة {ref}", "success")
+            return redirect(url_for("ticket_detail", ticket_id=cur.lastrowid))
+
+        return render_template(
+            "ticket_new.html", employees=employees, technicians=technicians, form={}
+        )
+
+    @app.route("/tickets/<int:ticket_id>")
+    @login_required
+    def ticket_detail(ticket_id):
+        ticket = ticket_or_404(ticket_id)
+        conn = db.get_db()
+        comments = conn.execute(
+            "SELECT * FROM comments WHERE ticket_id = ? ORDER BY created_at ASC",
+            (ticket_id,),
+        ).fetchall()
+        technicians = conn.execute(
+            "SELECT id, full_name FROM users WHERE role = 'technician' ORDER BY full_name"
+        ).fetchall()
+        return render_template(
+            "ticket_detail.html",
+            ticket=ticket,
+            comments=comments,
+            technicians=technicians,
+            stamp=now().isoformat(sep=" "),
+        )
+
+    @app.route("/tickets/<int:ticket_id>/update", methods=("POST",))
+    @login_required
+    def ticket_update(ticket_id):
+        """Change status, priority and assignee in one go (the action panel)."""
+        ticket = ticket_or_404(ticket_id)
+        status = request.form.get("status", ticket["status"])
+        priority = request.form.get("priority", ticket["priority"])
+        technician_id = request.form.get("technician_id") or None
+
+        if status not in TICKET_STATUSES or priority not in PRIORITIES:
+            flash("قيمة غير صحيحة", "danger")
+            return redirect(url_for("ticket_detail", ticket_id=ticket_id))
+
+        stamp = now()
+        resolved_at = ticket["resolved_at"]
+        if status in CLOSED_STATUSES and not resolved_at:
+            resolved_at = stamp.isoformat(sep=" ")
+        if status not in CLOSED_STATUSES:
+            resolved_at = None
+
+        # A priority change recalculates the SLA deadline from the creation time.
+        sla_due = ticket["sla_due_at"]
+        if priority != ticket["priority"]:
+            created = datetime.fromisoformat(ticket["created_at"])
+            sla_due = (created + timedelta(hours=SLA_HOURS[priority])).isoformat(sep=" ")
+
+        db.get_db().execute(
+            """
+            UPDATE tickets
+               SET status = ?, priority = ?, technician_id = ?,
+                   updated_at = ?, resolved_at = ?, sla_due_at = ?
+             WHERE id = ?
+            """,
+            (
+                status,
+                priority,
+                technician_id,
+                stamp.isoformat(sep=" "),
+                resolved_at,
+                sla_due,
+                ticket_id,
+            ),
+        )
+        db.get_db().commit()
+        flash("تم تحديث التذكرة", "success")
+        return redirect(url_for("ticket_detail", ticket_id=ticket_id))
+
+    @app.route("/tickets/<int:ticket_id>/comment", methods=("POST",))
+    @login_required
+    def ticket_comment(ticket_id):
+        ticket = ticket_or_404(ticket_id)
+        body = request.form.get("body", "").strip()
+        if not body:
+            flash("اكتب نص التعليق أولاً", "danger")
+            return redirect(url_for("ticket_detail", ticket_id=ticket_id))
+
+        stamp = now()
+        conn = db.get_db()
+        conn.execute(
+            """
+            INSERT INTO comments (ticket_id, author_id, author_name, body, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (ticket_id, g.user["id"], g.user["full_name"], body, stamp.isoformat(sep=" ")),
+        )
+        # A reply from a technician moves a new ticket into "in progress".
+        if ticket["status"] == "new" and g.user["role"] in ("technician", "admin"):
+            conn.execute(
+                "UPDATE tickets SET status = 'in_progress', updated_at = ? WHERE id = ?",
+                (stamp.isoformat(sep=" "), ticket_id),
+            )
+        conn.execute(
+            "UPDATE tickets SET updated_at = ? WHERE id = ?",
+            (stamp.isoformat(sep=" "), ticket_id),
+        )
+        conn.commit()
+        flash("تم إضافة التعليق", "success")
+        return redirect(url_for("ticket_detail", ticket_id=ticket_id))
+
+    # -------------------------------------------------------------- assets
+    @app.route("/assets")
+    @login_required
+    def assets():
+        conn = db.get_db()
+        where, params, echo = asset_filters(request.args)
+        rows = conn.execute(
+            f"""
+            SELECT a.*, e.full_name AS employee_name, e.department
+            FROM assets a
+            LEFT JOIN employees e ON e.id = a.employee_id
+            {where}
+            ORDER BY a.asset_tag
+            LIMIT 300
+            """,
+            params,
+        ).fetchall()
+        return render_template("assets.html", assets=rows, **echo)
+
+    @app.route("/assets/export.xlsx")
+    @login_required
+    def assets_export():
+        """The device register as an Excel file, carrying every column we hold."""
+        conn = db.get_db()
+        _, _, echo = asset_filters(request.args)
+        devices, disks, volumes = asset_export_rows(conn, echo)
+        totals = device_disk_totals(disks, volumes)
+        rows = []
+        for row in devices:
+            device = export_device(row)
+            summary = totals.get(device["id"], {})
+            # The whole machine, not one partition: the sum of its physical
+            # disks when the agent reported them, else what the partitions add up to.
+            device["total_disk_gb"] = summary.get("capacity") or summary.get("partitions")
+            rows.append(device)
+        data = export.assets_workbook(
+            rows,
+            storage_rows(devices, disks, volumes),
+            export.fleet_rows(fleet_rows(conn, {})[0]),
+        )
+        return send_file(
+            BytesIO(data),
+            mimetype=export.XLSX_MIME,
+            as_attachment=True,
+            download_name=f"{export.export_name('assets')}.xlsx",
+        )
+
+    @app.route("/assets/export/print")
+    @login_required
+    def assets_print():
+        """The same register as a printable A4 landscape sheet, for a PDF copy."""
+        conn = db.get_db()
+        _, _, echo = asset_filters(request.args)
+        devices, disks, volumes = asset_export_rows(conn, echo)
+        return render_template(
+            "assets_report.html",
+            devices=[export_device(row) for row in devices],
+            storage=storage_rows(devices, disks, volumes),
+            disk_count=len(disks),
+            partition_count=len(volumes),
+            generated=now(),
+            filters=filter_summary(echo),
+            echo=echo,
+        )
+
+    def _asset_form_context():
+        employees = db.get_db().execute(
+            "SELECT id, full_name, department FROM employees ORDER BY full_name"
+        ).fetchall()
+        return {"employees": employees}
+
+    @app.route("/disks")
+    @login_required
+    def disks():
+        conn = db.get_db()
+        _, _, echo = fleet_filters(request.args)
+        rows, totals = fleet_rows(conn, echo)
+        employees = conn.execute(
+            """
+            SELECT DISTINCT e.id, e.full_name, e.department
+            FROM employees e
+            JOIN assets a ON a.employee_id = e.id
+            JOIN asset_disks d ON d.asset_id = a.id
+            ORDER BY e.full_name
+            """
+        ).fetchall()
+        return render_template(
+            "disks.html",
+            disks=rows,
+            totals=totals,
+            employees=employees,
+            missing=devices_without_disks(conn),
+            **echo,
+        )
+
+    @app.route("/disks/print")
+    @login_required
+    def disks_print():
+        conn = db.get_db()
+        _, _, echo = fleet_filters(request.args)
+        rows, totals = fleet_rows(conn, echo)
+        return render_template(
+            "assets_report.html",
+            mode="disks",
+            fleet=rows,
+            fleet_totals=totals,
+            devices=[],
+            storage=[],
+            disk_count=totals["disks"],
+            partition_count=totals["partitions"],
+            generated=now(),
+            filters=fleet_filter_summary(echo),
+            echo=echo,
+            back_url=url_for("disks", **echo),
+        )
+
+    @app.route("/assets/<int:asset_id>")
+    @login_required
+    def asset_detail(asset_id):
+        conn = db.get_db()
+        asset = conn.execute(
+            """
+            SELECT a.*, e.full_name AS employee_name, e.department AS employee_department,
+                   e.email AS employee_email, e.phone AS employee_phone
+            FROM assets a
+            LEFT JOIN employees e ON e.id = a.employee_id
+            WHERE a.id = ?
+            """,
+            (asset_id,),
+        ).fetchone()
+        if asset is None:
+            abort(404)
+        # Only an admin can hand a device over, so only an admin needs the list.
+        employees = []
+        if g.user["role"] == "admin":
+            employees = conn.execute(
+                "SELECT id, full_name, department FROM employees ORDER BY full_name"
+            ).fetchall()
+        volumes = conn.execute(
+            "SELECT * FROM asset_volumes WHERE asset_id = ? ORDER BY letter", (asset_id,)
+        ).fetchall()
+        disks = conn.execute(
+            "SELECT * FROM asset_disks WHERE asset_id = ? ORDER BY disk_index", (asset_id,)
+        ).fetchall()
+        disk_groups, disk_totals = group_disks(
+            [dict(disk) for disk in disks], [dict(volume) for volume in volumes]
+        )
+        return render_template(
+            "asset_detail.html",
+            asset=asset,
+            employees=employees,
+            volumes=volumes,
+            disk_groups=disk_groups,
+            disk_totals=disk_totals,
+        )
+
+    @app.route("/assets/<int:asset_id>/assign", methods=("POST",))
+    @admin_required
+    def asset_assign(asset_id):
+        """Give the device to an employee (or take it back) and record the handover."""
+        conn = db.get_db()
+        asset = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+        if asset is None:
+            abort(404)
+
+        form = request.form
+        employee_id = (form.get("employee_id") or "").strip() or None
+        state = (form.get("handover_state") or "not_received").strip()
+        delivered, error = parse_delivery_date(form.get("delivered_at"))
+
+        if state not in HANDOVER_STATES:
+            flash("حالة التسليم غير صحيحة", "danger")
+            return redirect(url_for("asset_detail", asset_id=asset_id))
+        if error:
+            # A date that cannot be read must not throw away the employee and
+            # the state: keep the date the device already has, and say so.
+            flash(error, "danger")
+            delivered = clean_text(asset["delivered_at"]) or None
+
+        employee = None
+        if employee_id:
+            employee = conn.execute(
+                "SELECT id, full_name FROM employees WHERE id = ?", (employee_id,)
+            ).fetchone()
+            if employee is None:
+                flash("الموظف المختار غير موجود", "danger")
+                return redirect(url_for("asset_detail", asset_id=asset_id))
+        else:
+            # Taking the device back clears the handover as well.
+            state = "not_received"
+            delivered = None
+
+        # Marking it as received dates the handover today unless a date was given.
+        if state == "received" and not delivered:
+            delivered = now().date().isoformat()
+
+        conn.execute(
+            """
+            UPDATE assets
+               SET employee_id = ?, delivered_at = ?, handover_state = ?, updated_at = ?
+             WHERE id = ?
+            """,
+            (employee_id, delivered, state, now().isoformat(sep=" "), asset_id),
+        )
+        conn.commit()
+        if employee is not None:
+            flash(f"تم ربط الجهاز بـ {employee['full_name']}", "success")
+        else:
+            flash("تم إلغاء ربط الجهاز بالموظف", "success")
+        return redirect(url_for("asset_detail", asset_id=asset_id))
+
+    @app.route("/assets/<int:asset_id>/receipt")
+    @login_required
+    def asset_receipt(asset_id):
+        """The printable handover receipt (إقرار عهدة) for one device."""
+        asset = db.get_db().execute(
+            """
+            SELECT a.*, e.full_name AS employee_name, e.department AS employee_department,
+                   e.email AS employee_email, e.phone AS employee_phone
+            FROM assets a
+            LEFT JOIN employees e ON e.id = a.employee_id
+            WHERE a.id = ?
+            """,
+            (asset_id,),
+        ).fetchone()
+        if asset is None:
+            abort(404)
+        if asset["employee_id"] is None:
+            flash("اربط الجهاز بموظف الأول، وبعدها اطبع إقرار العهدة", "danger")
+            return redirect(url_for("asset_detail", asset_id=asset_id))
+        volumes = db.get_db().execute(
+            "SELECT * FROM asset_volumes WHERE asset_id = ? ORDER BY letter", (asset_id,)
+        ).fetchall()
+        disks = db.get_db().execute(
+            "SELECT * FROM asset_disks WHERE asset_id = ? ORDER BY disk_index", (asset_id,)
+        ).fetchall()
+        _, disk_summary = group_disks(
+            [dict(disk) for disk in disks], [dict(volume) for volume in volumes]
+        )
+        # The whole machine's capacity when the agent reported the disks, else
+        # what the partitions add up to - the receipt should not understate it.
+        disk_total = disk_summary["capacity"] or disk_summary["partitions"]
+        return render_template(
+            "asset_receipt.html", asset=asset, printed_at=now(), disk_total=disk_total
+        )
+
+    @app.route("/assets/new", methods=("GET", "POST"))
+    @admin_required
+    def asset_new():
+        conn = db.get_db()
+        if request.method == "POST":
+            form = request.form
+            name = form.get("name", "").strip()
+            type_ = form.get("type", "laptop")
+            status = form.get("status", "in_stock")
+            asset_tag = form.get("asset_tag", "").strip()
+
+            if not name:
+                flash("اسم الجهاز مطلوب", "danger")
+                return render_template("asset_form.html", asset=None, form=form, **_asset_form_context())
+            if type_ not in ASSET_TYPES or status not in ASSET_STATUSES:
+                flash("نوع أو حالة الجهاز غير صحيحة", "danger")
+                return render_template("asset_form.html", asset=None, form=form, **_asset_form_context())
+
+            if not asset_tag:
+                # Next free tag, e.g. AST-0061.
+                last = conn.execute("SELECT COUNT(*) AS n FROM assets").fetchone()["n"]
+                asset_tag = f"AST-{last + 1:04d}"
+
+            stamp = now().isoformat(sep=" ")
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO assets (asset_tag, name, type, serial, employee_id, location,
+                                        status, purchase_date, notes, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        asset_tag,
+                        name,
+                        type_,
+                        form.get("serial", "").strip(),
+                        form.get("employee_id") or None,
+                        form.get("location", "").strip(),
+                        status,
+                        form.get("purchase_date", "").strip(),
+                        form.get("notes", "").strip(),
+                        stamp,
+                        stamp,
+                    ),
+                )
+                conn.commit()
+            except Exception:
+                flash("كود الجهاز (Asset Tag) مستخدم بالفعل", "danger")
+                return render_template("asset_form.html", asset=None, form=form, **_asset_form_context())
+
+            flash(f"تم إضافة الجهاز {asset_tag}", "success")
+            return redirect(url_for("assets"))
+
+        return render_template("asset_form.html", asset=None, form={}, **_asset_form_context())
+
+    @app.route("/assets/<int:asset_id>/edit", methods=("GET", "POST"))
+    @admin_required
+    def asset_edit(asset_id):
+        conn = db.get_db()
+        asset = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+        if asset is None:
+            abort(404)
+
+        if request.method == "POST":
+            form = request.form
+            name = form.get("name", "").strip()
+            type_ = form.get("type", asset["type"])
+            status = form.get("status", asset["status"])
+            if not name or type_ not in ASSET_TYPES or status not in ASSET_STATUSES:
+                flash("راجع البيانات المدخلة", "danger")
+                return render_template("asset_form.html", asset=asset, form=form, **_asset_form_context())
+
+            # The handover is part of the form too, so one screen can set it.
+            employee_id = form.get("employee_id") or None
+            handover = form.get("handover_state", asset["handover_state"])
+            delivered, date_error = parse_delivery_date(form.get("delivered_at"))
+            if handover not in HANDOVER_STATES:
+                flash("حالة التسليم غير صحيحة", "danger")
+                return render_template("asset_form.html", asset=asset, form=form, **_asset_form_context())
+            if date_error:
+                # Keep the rest of the form and the date the device already has.
+                flash(date_error, "danger")
+                delivered = clean_text(asset["delivered_at"]) or None
+            if not employee_id:
+                handover, delivered = "not_received", None
+            elif handover == "received" and not delivered:
+                delivered = now().date().isoformat()
+
+            conn.execute(
+                """
+                UPDATE assets
+                   SET asset_tag = ?, name = ?, type = ?, serial = ?, employee_id = ?,
+                       location = ?, status = ?, purchase_date = ?, notes = ?,
+                       delivered_at = ?, handover_state = ?, updated_at = ?
+                 WHERE id = ?
+                """,
+                (
+                    form.get("asset_tag", asset["asset_tag"]).strip(),
+                    name,
+                    type_,
+                    form.get("serial", "").strip(),
+                    employee_id,
+                    form.get("location", "").strip(),
+                    status,
+                    form.get("purchase_date", "").strip(),
+                    form.get("notes", "").strip(),
+                    delivered,
+                    handover,
+                    now().isoformat(sep=" "),
+                    asset_id,
+                ),
+            )
+            conn.commit()
+            flash("تم تحديث الجهاز", "success")
+            return redirect(url_for("assets"))
+
+        return render_template("asset_form.html", asset=asset, form=dict(asset), **_asset_form_context())
+
+    @app.route("/assets/<int:asset_id>/delete", methods=("POST",))
+    @admin_required
+    def asset_delete(asset_id):
+        db.get_db().execute("DELETE FROM assets WHERE id = ?", (asset_id,))
+        db.get_db().commit()
+        flash("تم حذف الجهاز", "success")
+        return redirect(url_for("assets"))
+
+    # ----------------------------------------------------------- employees
+    @app.route("/employees")
+    @login_required
+    def employees():
+        q = request.args.get("q", "").strip()
+        args, where = [], ""
+        if q:
+            where = "WHERE e.full_name LIKE ? OR e.department LIKE ? OR e.email LIKE ?"
+            like = f"%{q}%"
+            args = [like, like, like]
+        rows = db.get_db().execute(
+            f"""
+            SELECT e.*, COUNT(a.id) AS asset_count
+            FROM employees e
+            LEFT JOIN assets a ON a.employee_id = e.id
+            {where}
+            GROUP BY e.id
+            ORDER BY e.full_name
+            LIMIT 300
+            """,
+            args,
+        ).fetchall()
+        return render_template("employees.html", employees=rows, q=q)
+
+    # ------------------------------------------------------- employee import
+    def import_dir():
+        path = app.config.get("IMPORT_DIR") or os.path.join(
+            tempfile.gettempdir(), "helpdesk-imports"
+        )
+        os.makedirs(path, exist_ok=True)
+        # An upload nobody confirmed is not worth keeping around.
+        cutoff = time.time() - 3600
+        for name in os.listdir(path):
+            full = os.path.join(path, name)
+            try:
+                if os.path.getmtime(full) < cutoff:
+                    os.remove(full)
+            except OSError:
+                pass
+        return path
+
+    def stored_upload(token):
+        """(filename, path) of an upload waiting to be confirmed, or None."""
+        if not token or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", token):
+            return None
+        path = import_dir()
+        if not os.path.exists(os.path.join(path, token + ".bin")):
+            return None
+        try:
+            with open(os.path.join(path, token + ".json"), encoding="utf-8") as handle:
+                filename = json.load(handle).get("filename") or "upload.xlsx"
+        except (OSError, ValueError):
+            return None
+        return filename, os.path.join(path, token + ".bin")
+
+    def drop_upload(token):
+        if not token or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", token):
+            return
+        path = import_dir()
+        for suffix in (".json", ".bin"):
+            try:
+                os.remove(os.path.join(path, token + suffix))
+            except OSError:
+                pass
+
+    @app.route("/employees/import")
+    @admin_required
+    def employees_import():
+        return render_template("employees_import.html")
+
+    @app.route("/employees/import/template.xlsx")
+    @admin_required
+    def employees_template_xlsx():
+        return send_file(
+            BytesIO(employee_import.template_workbook()),
+            mimetype=export.XLSX_MIME,
+            as_attachment=True,
+            download_name="employees-template.xlsx",
+        )
+
+    @app.route("/employees/import/template.csv")
+    @admin_required
+    def employees_template_csv():
+        return send_file(
+            BytesIO(employee_import.template_csv()),
+            mimetype="text/csv",
+            as_attachment=True,
+            download_name="employees-template.csv",
+        )
+
+    @app.route("/employees/import/preview", methods=("POST", "GET"))
+    @admin_required
+    def employees_import_preview():
+        if request.method == "POST":
+            upload = request.files.get("file")
+            if upload is None or not upload.filename:
+                flash("اختار الملف الأول", "danger")
+                return redirect(url_for("employees_import"))
+            data = upload.read()
+            try:
+                employee_import.read_rows(upload.filename, data)
+            except employee_import.ImportFileError as error:
+                flash(str(error), "danger")
+                return redirect(url_for("employees_import"))
+            token = secrets.token_urlsafe(18)
+            path = import_dir()
+            with open(os.path.join(path, token + ".bin"), "wb") as handle:
+                handle.write(data)
+            with open(os.path.join(path, token + ".json"), "w", encoding="utf-8") as handle:
+                json.dump({"filename": upload.filename}, handle)
+            return redirect(url_for("employees_import_preview", token=token))
+
+        token = request.args.get("token", "")
+        stored = stored_upload(token)
+        if stored is None:
+            flash("الملف اللي كنت بترفعه خلص أو اتشال، ارفعه تاني", "danger")
+            return redirect(url_for("employees_import"))
+        filename, path = stored
+        mode = request.args.get("mode", "skip")
+        if mode not in ("skip", "update"):
+            mode = "skip"
+        with open(path, "rb") as handle:
+            data = handle.read()
+        try:
+            rows = employee_import.read_rows(filename, data)
+            records, errors = employee_import.parse_rows(rows)
+        except employee_import.ImportFileError as error:
+            drop_upload(token)
+            flash(str(error), "danger")
+            return redirect(url_for("employees_import"))
+
+        conn = db.get_db()
+        creates, updates, skips = employee_import.plan_import(conn, records, mode)
+        return render_template(
+            "employees_import_preview.html",
+            filename=filename,
+            token=token,
+            mode=mode,
+            creates=creates,
+            updates=updates,
+            skips=skips,
+            errors=errors,
+            total=len(records) + len(errors),
+        )
+
+    @app.route("/employees/import/confirm", methods=("POST",))
+    @admin_required
+    def employees_import_confirm():
+        token = request.form.get("token", "")
+        mode = request.form.get("mode", "skip")
+        if mode not in ("skip", "update"):
+            mode = "skip"
+        stored = stored_upload(token)
+        if stored is None:
+            flash("الملف اللي كنت بترفعه خلص أو اتشال، ارفعه تاني", "danger")
+            return redirect(url_for("employees_import"))
+        filename, path = stored
+        with open(path, "rb") as handle:
+            data = handle.read()
+        rows = employee_import.read_rows(filename, data)
+        records, errors = employee_import.parse_rows(rows)
+
+        conn = db.get_db()
+        creates, updates, skips = employee_import.plan_import(conn, records, mode)
+        added, updated = employee_import.apply_import(
+            conn, creates, updates, now().isoformat(sep=" ")
+        )
+        conn.commit()
+        drop_upload(token)
+
+        app.logger.info(
+            "Employee import by %s: %s added, %s updated, %s skipped, %s rejected",
+            g.user["full_name"],
+            added,
+            updated,
+            len(skips),
+            len(errors),
+        )
+        return render_template(
+            "employees_import_done.html",
+            added=added,
+            updated=updated,
+            skipped=len(skips),
+            rejected=errors,
+            filename=filename,
+        )
+
+    @app.route("/employees/import/cancel", methods=("POST",))
+    @admin_required
+    def employees_import_cancel():
+        drop_upload(request.form.get("token", ""))
+        flash("اتلغى الاستيراد، مفيش حاجة اتضافت", "success")
+        return redirect(url_for("employees"))
+
+    @app.route("/employees/<int:employee_id>")
+    @login_required
+    def employee_detail(employee_id):
+        conn = db.get_db()
+        employee = conn.execute("SELECT * FROM employees WHERE id = ?", (employee_id,)).fetchone()
+        if employee is None:
+            abort(404)
+        assets = conn.execute(
+            "SELECT * FROM assets WHERE employee_id = ? ORDER BY asset_tag", (employee_id,)
+        ).fetchall()
+        tickets = conn.execute(
+            """
+            SELECT t.*, u.full_name AS technician_name
+            FROM tickets t LEFT JOIN users u ON u.id = t.technician_id
+            WHERE t.requester_id = ?
+            ORDER BY t.created_at DESC LIMIT 10
+            """,
+            (employee_id,),
+        ).fetchall()
+        return render_template(
+            "employee_detail.html", employee=employee, assets=assets, tickets=tickets
+        )
+
+    @app.route("/employees/new", methods=("GET", "POST"))
+    @admin_required
+    def employee_new():
+        if request.method == "POST":
+            form = request.form
+            name = form.get("full_name", "").strip()
+            department = form.get("department", "").strip()
+            if not name or not department:
+                flash("الاسم والقسم مطلوبان", "danger")
+                return render_template("employee_form.html", employee=None, form=form)
+            conn = db.get_db()
+            cur = conn.execute(
+                """
+                INSERT INTO employees (full_name, department, email, phone, created_at,
+                                       employee_number, job_title, branch)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    department,
+                    form.get("email", "").strip(),
+                    form.get("phone", "").strip(),
+                    now().isoformat(sep=" "),
+                    form.get("employee_number", "").strip() or None,
+                    form.get("job_title", "").strip() or None,
+                    form.get("branch", "").strip() or None,
+                ),
+            )
+            conn.commit()
+            flash(f"تم إضافة الموظف {name}", "success")
+            return redirect(url_for("employee_detail", employee_id=cur.lastrowid))
+        return render_template("employee_form.html", employee=None, form={})
+
+    @app.route("/employees/<int:employee_id>/edit", methods=("GET", "POST"))
+    @admin_required
+    def employee_edit(employee_id):
+        conn = db.get_db()
+        employee = conn.execute("SELECT * FROM employees WHERE id = ?", (employee_id,)).fetchone()
+        if employee is None:
+            abort(404)
+        if request.method == "POST":
+            form = request.form
+            conn.execute(
+                """
+                UPDATE employees
+                   SET full_name = ?, department = ?, email = ?, phone = ?,
+                       employee_number = ?, job_title = ?, branch = ?
+                 WHERE id = ?
+                """,
+                (
+                    form.get("full_name", employee["full_name"]).strip(),
+                    form.get("department", employee["department"]).strip(),
+                    form.get("email", "").strip(),
+                    form.get("phone", "").strip(),
+                    form.get("employee_number", "").strip() or None,
+                    form.get("job_title", "").strip() or None,
+                    form.get("branch", "").strip() or None,
+                    employee_id,
+                ),
+            )
+            conn.commit()
+            flash("تم تحديث بيانات الموظف", "success")
+            return redirect(url_for("employee_detail", employee_id=employee_id))
+        return render_template("employee_form.html", employee=employee, form=dict(employee))
+
+    @app.errorhandler(403)
+    def forbidden(error):
+        return render_template("error.html", code=403, message="الصفحة دي للإدمن فقط"), 403
+
+    @app.errorhandler(404)
+    def not_found(error):
+        return render_template("error.html", code=404, message="الصفحة غير موجودة"), 404
+
+    @app.route("/health")
+    def health():
+        return {"status": "ok"}
+
+    return app
+
+
+app = create_app()
+
+if __name__ == "__main__":
+    if not os.path.exists(app.config["DATABASE"]):
+        print(f"No database at {app.config['DATABASE']}")
+        print("Run 'python seed.py' for demo data, or 'python init_db.py' for an empty database.")
+        raise SystemExit(1)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=True)

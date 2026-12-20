@@ -1,0 +1,25 @@
+# systemd unit for a bare-metal Linux install (no Docker).
+#
+#   sudo cp deploy/linux/it-helpdesk.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now it-helpdesk
+#
+# Adjust User/WorkingDirectory if you installed somewhere other than /opt/it-helpdesk.
+[Unit]
+Description=IT Helpdesk (Flask + SQLite)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=helpdesk
+Group=helpdesk
+WorkingDirectory=/opt/it-helpdesk
+Environment=PYTHONUNBUFFERED=1
+Environment=IT_HELPDESK_CONFIG=/opt/it-helpdesk/config.ini
+ExecStart=/opt/it-helpdesk/.venv/bin/python /opt/it-helpdesk/serve.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

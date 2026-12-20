@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}تسجيل الدخول{% endblock %}
+
+{% block auth %}
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="login-head">
+      <span class="brand-mark lg">IT</span>
+      <h1>IT Helpdesk</h1>
+      <p>نظام الدعم الفني وإدارة العهد</p>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="alert alert-{{ category }}">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+
+    <form method="post">
+      <label class="form-label" for="username">اسم المستخدم</label>
+      <input class="form-control mb-3" id="username" name="username" autocomplete="username" required autofocus>
+
+      <label class="form-label" for="password">كلمة المرور</label>
+      <input class="form-control mb-4" id="password" name="password" type="password" autocomplete="current-password" required>
+
+      <button class="btn btn-primary w-100" type="submit">دخول</button>
+    </form>
+
+    <div class="demo-hint">
+      <strong>حسابات تجريبية</strong>
+      <div class="demo-row" dir="ltr"><code>admin</code> / <code>admin123</code> <span>مدير النظام</span></div>
+      <div class="demo-row" dir="ltr"><code>technician</code> / <code>tech123</code> <span>فني دعم</span></div>
+      <div class="demo-row" dir="ltr"><code>technician2</code> / <code>tech123</code> <span>فني دعم</span></div>
+    </div>
+  </div>
+  <p class="login-foot">Flask · SQLite · Bootstrap RTL</p>
+</div>
+{% endblock %}

@@ -1,0 +1,30 @@
+# Linux deployment with Docker Compose.
+#
+#   docker compose up -d --build
+#
+# The database and the backups live on the host in ./data and ./backups, so
+# `docker compose down` never loses them. The restart policy "unless-stopped"
+# brings the app back after a reboot of the VM.
+services:
+  helpdesk:
+    build: .
+    image: it-helpdesk:latest
+    container_name: it-helpdesk
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      IT_HELPDESK_HOST: 0.0.0.0
+      IT_HELPDESK_PORT: "8080"
+      IT_HELPDESK_DB: /data/helpdesk.db
+      IT_HELPDESK_BACKUP_DIR: /backups
+      # DEMO_DATA: "1"          # uncomment for the demo dataset on first boot
+      # ADMIN_USER: "admin"     # username of the first admin (default: admin)
+    volumes:
+      - ./data:/data
+      - ./backups:/backups
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

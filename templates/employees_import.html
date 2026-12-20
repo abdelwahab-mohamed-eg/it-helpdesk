@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}استيراد موظفين{% endblock %}
+{% block heading %}استيراد موظفين من ملف{% endblock %}
+{% block subheading %}نزّل القالب، املاه، وارفعه — كله مرة واحدة{% endblock %}
+
+{% block content %}
+<div class="panel form-panel">
+  <h2 class="section-title">1. نزّل القالب</h2>
+  <p class="description">
+    القالب فيه نفس الأعمدة اللي النظام بيحفظها. املا الصفوف من تحت العناوين على طول،
+    والأعمدة الاختيارية تسيبها فاضية لو مش عندك.
+  </p>
+  <div class="form-actions" style="margin-top: 10px">
+    <a class="btn btn-primary" href="{{ url_for('employees_template_xlsx') }}">قالب Excel (.xlsx)</a>
+    <a class="btn btn-light" href="{{ url_for('employees_template_csv') }}">قالب CSV (.csv)</a>
+  </div>
+  <dl class="meta-list totals">
+    <dt>مطلوب</dt><dd dir="rtl" style="text-align: right">الاسم، القسم</dd>
+    <dt>اختياري</dt><dd dir="rtl" style="text-align: right">المسمى الوظيفي، الإيميل، الهاتف، رقم الموظف، الفرع</dd>
+    <dt>الأرقام</dt><dd dir="rtl" style="text-align: right">الأرقام العربية مقبولة زي الإنجليزي: <span class="mono">٠١٠١٢٣٤٥٦٧٨</span> أو <span class="mono">01012345678</span></dd>
+    <dt>التكرار</dt><dd dir="rtl" style="text-align: right">بيتكشف برقم الموظف أو الإيميل</dd>
+  </dl>
+</div>
+
+<div class="panel form-panel">
+  <h2 class="section-title">2. ارفع الملف</h2>
+  <p class="description">
+    Excel أو CSV. هتشوف معاينة الأول: مين هيتضاف، ومين موجود بالفعل، ومين مرفوض وليه.
+    مفيش حاجة بتتحفظ قبل ما تأكد.
+  </p>
+  <form method="post" action="{{ url_for('employees_import_preview') }}" enctype="multipart/form-data">
+    <input class="form-control" type="file" name="file" accept=".xlsx,.xlsm,.csv" required>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">اعرض المعاينة</button>
+      <a class="btn btn-light" href="{{ url_for('employees') }}">رجوع للموظفين</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

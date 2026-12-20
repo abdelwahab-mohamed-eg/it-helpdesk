@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ employee['full_name'] }}{% endblock %}
+{% block heading %}{{ employee['full_name'] }}{% endblock %}
+{% block subheading %}{{ employee['department'] }}{% endblock %}
+{% block actions %}
+  {% if g.user['role'] == 'admin' %}
+    <a class="btn btn-light" href="{{ url_for('employee_edit', employee_id=employee['id']) }}">تعديل البيانات</a>
+  {% endif %}
+  <a class="btn btn-primary" href="{{ url_for('ticket_new') }}">+ تذكرة</a>
+{% endblock %}
+
+{% block content %}
+<div class="detail-grid">
+  <div class="detail-main">
+    <section class="panel">
+      <h2 class="section-title">العهد المسندة <span class="count-pill">{{ assets|length }}</span></h2>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead><tr><th>Asset Tag</th><th>الجهاز</th><th>النوع</th><th>Serial</th><th>الحالة</th></tr></thead>
+          <tbody>
+            {% for a in assets %}
+              <tr>
+                <td><a class="tag" href="{{ url_for('asset_detail', asset_id=a['id']) }}">{{ a['asset_tag'] }}</a></td>
+                <td>{{ a['name'] }}</td>
+                <td class="muted">{{ ASSET_TYPES[a['type']] }}</td>
+                <td class="mono muted">{{ a['serial'] or '—' }}</td>
+                <td><span class="badge as-{{ a['status'] }}">{{ ASSET_STATUSES[a['status']] }}</span></td>
+              </tr>
+            {% else %}
+              <tr><td colspan="5" class="empty">مفيش عهد مسندة للموظف ده.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2 class="section-title">آخر تذاكر الموظف</h2>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead><tr><th>الكود</th><th>الموضوع</th><th>الحالة</th><th>الفني</th><th>التاريخ</th></tr></thead>
+          <tbody>
+            {% for t in tickets %}
+              <tr>
+                <td><a class="tref" href="{{ url_for('ticket_detail', ticket_id=t['id']) }}">{{ t['ref'] }}</a></td>
+                <td>{{ t['subject'] }}</td>
+                <td><span class="badge st-{{ t['status'] }}">{{ TICKET_STATUSES[t['status']] }}</span></td>
+                <td class="muted">{{ t['technician_name'] or 'غير مسندة' }}</td>
+                <td class="muted">{{ t['created_at']|dt }}</td>
+              </tr>
+            {% else %}
+              <tr><td colspan="5" class="empty">مفيش تذاكر من الموظف ده.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <aside class="detail-side">
+    <section class="panel">
+      <h2 class="section-title">بيانات التواصل</h2>
+      <dl class="meta-list">
+        <dt>القسم</dt><dd>{{ employee['department'] }}</dd>
+        <dt>الإيميل</dt><dd class="mono">{{ employee['email'] or '—' }}</dd>
+        <dt>الهاتف</dt><dd class="mono">{{ employee['phone'] or '—' }}</dd>
+        <dt>تاريخ الإضافة</dt><dd>{{ employee['created_at']|dt }}</dd>
+      </dl>
+    </section>
+  </aside>
+</div>
+{% endblock %}

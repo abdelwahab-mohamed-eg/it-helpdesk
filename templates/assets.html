@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}الأجهزة والعهد{% endblock %}
+{% block heading %}الأجهزة والعهد{% endblock %}
+{% block subheading %}{{ assets|length }} جهاز مطابق للفلتر الحالي{% endblock %}
+{% block actions %}
+  <a class="btn btn-light" href="{{ url_for('assets_export', q=q, type=type, status=status, assigned=assigned) }}">تصدير Excel</a>
+  <a class="btn btn-light" href="{{ url_for('assets_print', q=q, type=type, status=status, assigned=assigned) }}" target="_blank" rel="noopener">تقرير للطباعة / PDF</a>
+  {% if g.user['role'] == 'admin' %}
+    <a class="btn btn-primary" href="{{ url_for('asset_new') }}">+ جهاز جديد</a>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<form class="filter-bar" method="get">
+  <input class="form-control" type="search" name="q" value="{{ q }}" placeholder="ابحث بالكود أو السيريال أو اسم الموظف…">
+  <select class="form-select" name="type">
+    <option value="">كل الأنواع</option>
+    {% for key, label in ASSET_TYPES.items() %}
+      <option value="{{ key }}" {% if type == key %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select class="form-select" name="status">
+    <option value="">كل الحالات</option>
+    {% for key, label in ASSET_STATUSES.items() %}
+      <option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select class="form-select" name="assigned">
+    <option value="">مسند أو غير مسند</option>
+    <option value="yes" {% if assigned == 'yes' %}selected{% endif %}>مسند لموظف</option>
+    <option value="no" {% if assigned == 'no' %}selected{% endif %}>غير مسند</option>
+  </select>
+  <button class="btn btn-dark" type="submit">تطبيق</button>
+  <a class="btn btn-link" href="{{ url_for('assets') }}">مسح</a>
+</form>
+
+<div class="panel flush">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Asset Tag</th>
+          <th>الجهاز</th>
+          <th>النوع</th>
+          <th>Serial</th>
+          <th>مسند إلى</th>
+          <th>الموقع</th>
+          <th>الحالة</th>
+          <th>تاريخ الشراء</th>
+          {% if g.user['role'] == 'admin' %}<th></th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in assets %}
+          <tr>
+            <td><span class="tag">{{ a['asset_tag'] }}</span></td>
+            <td>
+              <a href="{{ url_for('asset_detail', asset_id=a['id']) }}">{{ a['name'] }}</a>
+              {% if a['hostname'] %}<small class="muted d-block mono">{{ a['hostname'] }}</small>{% endif %}
+            </td>
+            <td class="muted">{{ ASSET_TYPES[a['type']] }}</td>
+            <td class="mono muted">{{ a['serial'] or '—' }}</td>
+            <td>
+              {% if a['employee_id'] %}
+                <a href="{{ url_for('employee_detail', employee_id=a['employee_id']) }}">{{ a['employee_name'] }}</a>
+                <small class="muted d-block">{{ a['department'] }}</small>
+                {% if a['handover_state'] != 'received' %}
+                  <span class="badge ho-not_received">{{ HANDOVER_STATES['not_received'] }}</span>
+                {% endif %}
+              {% else %}<span class="muted">غير مسند</span>{% endif %}
+            </td>
+            <td class="muted">{{ a['location'] or '—' }}</td>
+            <td><span class="badge as-{{ a['status'] }}">{{ ASSET_STATUSES[a['status']] }}</span></td>
+            <td class="muted">{{ a['purchase_date'] or '—' }}</td>
+            {% if g.user['role'] == 'admin' %}
+              <td class="row-actions">
+                <a class="btn btn-sm btn-light" href="{{ url_for('asset_edit', asset_id=a['id']) }}">تعديل</a>
+                <form method="post" action="{{ url_for('asset_delete', asset_id=a['id']) }}" onsubmit="return confirm('تأكيد حذف الجهاز؟');">
+                  <button class="btn btn-sm btn-outline-danger" type="submit">حذف</button>
+                </form>
+              </td>
+            {% endif %}
+          </tr>
+        {% else %}
+          <tr><td colspan="9" class="empty">مفيش أجهزة مطابقة للفلتر.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

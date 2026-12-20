@@ -1,0 +1,239 @@
+{% extends "base.html" %}
+{% block title %}{{ asset['asset_tag'] }}{% endblock %}
+{% block heading %}{{ asset['asset_tag'] }}{% if asset['name'] and asset['name'] != asset['asset_tag'] %} · {{ asset['name'] }}{% endif %}{% endblock %}
+{% block subheading %}{{ ASSET_TYPES[asset['type']] }}{% if asset['last_report_at'] %} · آخر تقرير من الجهاز {{ asset['last_report_at']|dt }}{% endif %}{% endblock %}
+{% block actions %}
+  <a class="btn btn-light" href="{{ url_for('assets') }}">رجوع للأجهزة</a>
+  {% if asset['employee_id'] %}
+    <a class="btn btn-light" href="{{ url_for('asset_receipt', asset_id=asset['id']) }}" target="_blank">إقرار عهدة</a>
+  {% endif %}
+  {% if g.user['role'] == 'admin' %}
+    <a class="btn btn-primary" href="{{ url_for('asset_edit', asset_id=asset['id']) }}">تعديل البيانات</a>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="detail-grid">
+  <div class="detail-main">
+    <section class="panel">
+      <h2 class="section-title">
+        مواصفات الجهاز
+        {% if asset['last_report_at'] %}<span class="badge src-portal">تلقائي · من الأجنت</span>{% endif %}
+      </h2>
+
+      {% if asset['last_report_at'] or asset['hostname'] %}
+        <dl class="meta-list">
+          <dt>اسم الجهاز</dt><dd class="mono">{{ asset['hostname'] or '—' }}</dd>
+          <dt>الشركة المصنعة</dt><dd>{{ asset['manufacturer'] or '—' }}</dd>
+          <dt>الموديل</dt><dd>{{ asset['model'] or '—' }}</dd>
+          <dt>المعالج</dt><dd>{{ asset['cpu'] or '—' }}</dd>
+          <dt>الرام</dt>
+          <dd>{% if asset['ram_gb'] %}{{ asset['ram_gb']|round(0)|int }} GB{% else %}—{% endif %}</dd>
+          <dt>مساحة قسم النظام</dt>
+          <dd>{% if asset['disk_gb'] %}{{ asset['disk_gb']|size }}{% else %}—{% endif %}</dd>
+          <dt>نظام التشغيل</dt><dd>{{ asset['os_name'] or '—' }}</dd>
+          <dt>IP</dt><dd class="mono">{{ asset['ip_address'] or '—' }}</dd>
+          <dt>MAC Address</dt><dd class="mono">{{ asset['mac_address'] or '—' }}</dd>
+          <dt>المستخدم الحالي</dt><dd>{{ asset['current_user'] or '—' }}</dd>
+          <dt>آخر تقرير</dt><dd>{{ asset['last_report_at']|dt }}</dd>
+        </dl>
+      {% else %}
+        <p class="empty">
+          لسه مفيش تقرير من الجهاز ده. شغّل <span class="mono">IT-Asset-Report.bat</span> عليه
+          ومواصفاته هتنزل هنا لوحدها.
+        </p>
+      {% endif %}
+    </section>
+
+    {% if asset['notes'] %}
+      <section class="panel">
+        <h2 class="section-title">ملاحظات</h2>
+        <p class="description">{{ asset['notes'] }}</p>
+      </section>
+    {% endif %}
+
+    <section class="panel">
+      <h2 class="section-title">
+        الهاردات
+        {% if disk_groups %}<span class="count-pill">{{ disk_totals.disks }}</span>{% endif %}
+      </h2>
+
+      {% if disk_groups %}
+        <div class="disk-totals">
+          <div class="disk-total main">
+            <small>إجمالي سعة الهاردات</small>
+            <strong dir="ltr">{{ (disk_totals.capacity or disk_totals.partitions)|size }}</strong>
+            {% if not disk_totals.capacity %}<em>مجموع الأقسام</em>{% endif %}
+          </div>
+          <div class="disk-total">
+            <small>المخصص للأقسام</small>
+            <strong dir="ltr">{{ disk_totals.partitions|size }}</strong>
+          </div>
+          <div class="disk-total">
+            <small>المتاح على كل الأقسام</small>
+            <strong dir="ltr">{{ disk_totals.free|size }}</strong>
+          </div>
+        </div>
+
+        {% for disk in disk_groups %}
+          <div class="disk-group">
+            <div class="disk-head">
+              <span class="disk-no">هارد {{ disk.index + 1 if disk.index is not none else '؟' }}</span>
+              <strong class="disk-model">{{ disk.model or 'هارد من غير اسم' }}</strong>
+              {% if disk.media_type %}
+                <span class="disk-media media-{{ disk.media_type|lower }}">{{ disk.media_type }}</span>
+              {% else %}
+                <span class="disk-media media-unknown">غير معروف</span>
+              {% endif %}
+              {% if disk.interface %}<span class="disk-iface">{{ disk.interface }}</span>{% endif %}
+              <span class="disk-cap">
+                {% if disk.size_gb %}
+                  سعة الهارد <span dir="ltr">{{ disk.size_gb|size }}</span>
+                {% else %}
+                  سعة الهارد مش مبعوتة
+                {% endif %}
+              </span>
+            </div>
+
+            {% if disk.volumes %}
+              <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                  <thead>
+                    <tr>
+                      <th>القسم</th>
+                      <th>الاسم</th>
+                      <th>النظام</th>
+                      <th>مساحة القسم</th>
+                      <th>المتاح</th>
+                      <th>المستخدم</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for v in disk.volumes %}
+                      <tr>
+                        <td><span class="tag">{{ v['letter'] }}</span></td>
+                        <td>{{ v['label'] or '—' }}</td>
+                        <td class="muted">{{ v['filesystem'] or '—' }}</td>
+                        <td class="nowrap"><span dir="ltr">{{ v['size_gb']|size }}</span></td>
+                        <td class="nowrap"><span dir="ltr">{{ v['free_gb']|size }}</span></td>
+                        <td class="muted nowrap">
+                          {% if v['size_gb'] and v['free_gb'] is not none %}
+                            <span dir="ltr">{{ ((1 - (v['free_gb'] / v['size_gb'])) * 100)|round(0)|int }}%</span>
+                          {% else %}—{% endif %}
+                        </td>
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                  <tfoot>
+                    <tr class="disk-sum">
+                      <td colspan="3">مجموع الأقسام</td>
+                      <td class="nowrap"><span dir="ltr">{{ disk.partition_total|size }}</span></td>
+                      <td class="nowrap"><span dir="ltr">{{ disk.free_total|size }}</span></td>
+                      <td>—</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            {% else %}
+              <p class="empty">مفيش أقسام متسجلة على الهارد ده.</p>
+            {% endif %}
+
+            {% if not disk.known %}
+              <p class="disk-hint">
+                سعة الهارد نفسه لسه مامبعتتش من الجهاز. شغّل
+                <span class="mono">IT-Asset-Report.bat</span> عليه تاني وهتظهر.
+              </p>
+            {% endif %}
+          </div>
+        {% endfor %}
+
+        <p class="disk-note">
+          المساحات زي ما ويندوز بيحسبها (1 GB = 1024 MB)، فالهارد اللي مكتوب عليه 500 GB
+          بيظهر هنا 465 GB، والأقسام بتتجمع جوه سعة الهارد.
+        </p>
+      {% else %}
+        <p class="empty">
+          الجهاز ده لسه مبعوتش تفاصيل الهاردات. شغّل
+          <span class="mono">IT-Asset-Report.bat</span> عليه تاني، وبعدها هتلاقي هنا كل
+          هارد وسعته والأقسام اللي جواه.
+        </p>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside class="detail-side">
+    <section class="panel">
+      <h2 class="section-title">بيانات العهدة</h2>
+      <dl class="meta-list">
+        <dt>Asset Tag</dt><dd><span class="tag">{{ asset['asset_tag'] }}</span></dd>
+        <dt>الجهاز</dt><dd dir="rtl" style="text-align: right">{{ asset['name'] }}</dd>
+        <dt>النوع</dt><dd dir="rtl" style="text-align: right">{{ ASSET_TYPES[asset['type']] }}</dd>
+        <dt>الحالة</dt>
+        <dd dir="rtl" style="text-align: right">
+          <span class="badge as-{{ asset['status'] }}">{{ ASSET_STATUSES[asset['status']] }}</span>
+        </dd>
+        <dt>Serial</dt><dd class="mono">{{ asset['serial'] or '—' }}</dd>
+        <dt>مسند إلى</dt>
+        <dd dir="rtl" style="text-align: right">
+          {% if asset['employee_id'] %}
+            <a href="{{ url_for('employee_detail', employee_id=asset['employee_id']) }}">{{ asset['employee_name'] }}</a>
+            <small>{{ asset['employee_department'] }}</small>
+          {% else %}<span class="muted">غير مسند</span>{% endif %}
+        </dd>
+        <dt>حالة التسليم</dt>
+        <dd dir="rtl" style="text-align: right">
+          {% if asset['employee_id'] %}
+            <span class="badge ho-{{ asset['handover_state'] }}">{{ HANDOVER_STATES[asset['handover_state']] }}</span>
+          {% else %}<span class="muted">—</span>{% endif %}
+        </dd>
+        <dt>تاريخ التسليم</dt><dd>{{ asset['delivered_at'] or '—' }}</dd>
+        <dt>الموقع</dt><dd dir="rtl" style="text-align: right">{{ asset['location'] or '—' }}</dd>
+        <dt>تاريخ الشراء</dt><dd>{{ asset['purchase_date'] or '—' }}</dd>
+        <dt>أضيف في</dt><dd>{{ asset['created_at']|dt }}</dd>
+        <dt>آخر تعديل</dt><dd>{{ asset['updated_at']|dt }}</dd>
+      </dl>
+    </section>
+
+    {% if g.user['role'] == 'admin' %}
+      <section class="panel">
+        <h2 class="section-title">ربط الجهاز بموظف</h2>
+        <form method="post" action="{{ url_for('asset_assign', asset_id=asset['id']) }}">
+          <label class="form-label" for="employee_id">الموظف</label>
+          <select class="form-select mb-3" id="employee_id" name="employee_id" data-picker
+                  data-placeholder="اكتب اسم الموظف أو قسمه…">
+            <option value="">غير مسند</option>
+            {% for e in employees %}
+              <option value="{{ e['id'] }}" data-department="{{ e['department'] }}"
+                      {% if asset['employee_id'] == e['id'] %}selected{% endif %}>{{ e['full_name'] }} — {{ e['department'] }}</option>
+            {% endfor %}
+          </select>
+
+          <label class="form-label" for="delivered_at">تاريخ التسليم</label>
+          <div class="date-row">
+            <input class="form-control" type="text" inputmode="numeric" id="delivered_at" name="delivered_at"
+                   placeholder="20/12/2026" autocomplete="off" value="{{ asset['delivered_at'] or '' }}">
+            <button class="btn btn-light" type="button"
+                    onclick="document.getElementById('delivered_at').value='{{ TODAY_ISO }}'">النهاردة</button>
+          </div>
+          <small class="hint d-block mb-3">
+            اكتب التاريخ كده: 20/12/2026 أو 2026-12-20، أو دوس «النهاردة». لو سيبته فاضي
+            وحالة التسليم «مستلم»، بيتسجل بتاريخ النهارده.
+          </small>
+
+          <label class="form-label" for="handover_state">حالة التسليم</label>
+          <select class="form-select mb-3" id="handover_state" name="handover_state">
+            {% for key, label in HANDOVER_STATES.items() %}
+              <option value="{{ key }}" {% if asset['handover_state'] == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+
+          <button class="btn btn-primary w-100" type="submit">حفظ العهدة</button>
+        </form>
+        {% if asset['employee_id'] %}
+          <a class="btn btn-light w-100 mt-2" href="{{ url_for('asset_receipt', asset_id=asset['id']) }}" target="_blank">إقرار عهدة للطباعة</a>
+        {% endif %}
+      </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}
