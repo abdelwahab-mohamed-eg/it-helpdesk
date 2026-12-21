@@ -80,7 +80,12 @@
           <dd>{{ ticket['device_label'] }}</dd>
         {% endif %}
         <dt>الفني المسؤول</dt>
-        <dd>{{ ticket['technician_name'] or 'غير مسندة' }}</dd>
+        <dd class="who-cell">
+          {% if ticket['technician_photo'] %}
+            <img class="avatar avatar-photo xs" src="{{ url_for('avatar_file', filename=ticket['technician_photo']) }}" alt="">
+          {% endif %}
+          {{ ticket['technician_name'] or 'غير مسندة' }}
+        </dd>
         <dt>تاريخ الإنشاء</dt>
         <dd>{{ ticket['created_at']|dt }}</dd>
         <dt>آخر تحديث</dt>

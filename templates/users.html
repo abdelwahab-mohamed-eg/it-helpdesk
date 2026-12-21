@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}المستخدمون{% endblock %}
+{% block heading %}المستخدمون{% endblock %}
+{% block subheading %}{{ users|length }} حساب · الأدمن بس اللي يشوف الصفحة دي{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h2 class="section-title">أضف مستخدم</h2>
+  <form method="post" action="{{ url_for('user_new') }}">
+    <div class="maint-row">
+      <div>
+        <label class="form-label" for="u-username">اسم المستخدم</label>
+        <input class="form-control" type="text" id="u-username" name="username" maxlength="60"
+               autocomplete="off" required>
+      </div>
+      <div>
+        <label class="form-label" for="u-name">الاسم</label>
+        <input class="form-control" type="text" id="u-name" name="full_name" maxlength="120" required>
+      </div>
+      <div>
+        <label class="form-label" for="u-role">الدور</label>
+        <select class="form-select" id="u-role" name="role">
+          {% for key, label in ROLE_LABELS.items() %}
+            <option value="{{ key }}" {% if key == 'technician' %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="maint-row">
+      <div>
+        <label class="form-label" for="u-title">المسمى الوظيفي (اختياري)</label>
+        <input class="form-control" type="text" id="u-title" name="job_title" maxlength="120">
+      </div>
+      <div>
+        <label class="form-label" for="u-phone">التليفون (اختياري)</label>
+        <input class="form-control" type="text" id="u-phone" name="phone" maxlength="40">
+      </div>
+      <div>
+        <label class="form-label" for="u-password">كلمة المرور</label>
+        <input class="form-control" type="password" id="u-password" name="password"
+               autocomplete="new-password" minlength="8" required>
+      </div>
+    </div>
+    <small class="hint d-block mb-3">٨ حروف على الأقل. قول للمستخدم يغيرها من الملف الشخصي بعد أول دخول.</small>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">أضف المستخدم</button>
+    </div>
+  </form>
+</section>
+
+{% for u in users %}
+  <section class="panel user-card {% if not u['is_active'] %}inactive{% endif %}">
+    <div class="user-card-head">
+      {% if u['photo'] %}
+        <img class="avatar avatar-photo" src="{{ url_for('avatar_file', filename=u['photo']) }}" alt="">
+      {% else %}
+        <span class="avatar">{{ u['full_name'][:1] }}</span>
+      {% endif %}
+      <div class="user-card-id">
+        <strong>{{ u['full_name'] }}</strong>
+        <small class="mono">{{ u['username'] }}</small>
+      </div>
+      <span class="badge role-{{ u['role'] }}">{{ ROLE_LABELS[u['role']] }}</span>
+      {% if u['is_active'] %}
+        <span class="badge act-created">شغال</span>
+      {% else %}
+        <span class="badge act-deleted">موقوف</span>
+      {% endif %}
+      <span class="user-card-tickets">{{ u['ticket_count'] }} تذكرة</span>
+      {% if u['id'] == g.user['id'] %}<span class="badge role-self">إنت</span>{% endif %}
+    </div>
+
+    <details class="user-card-edit">
+      <summary>تعديل البيانات</summary>
+      <form method="post" action="{{ url_for('user_edit', user_id=u['id']) }}">
+        <div class="maint-row">
+          <div>
+            <label class="form-label" for="e-name-{{ u['id'] }}">الاسم</label>
+            <input class="form-control" type="text" id="e-name-{{ u['id'] }}" name="full_name"
+                   maxlength="120" value="{{ u['full_name'] }}" required>
+          </div>
+          <div>
+            <label class="form-label" for="e-title-{{ u['id'] }}">المسمى الوظيفي</label>
+            <input class="form-control" type="text" id="e-title-{{ u['id'] }}" name="job_title"
+                   maxlength="120" value="{{ u['job_title'] or '' }}">
+          </div>
+          <div>
+            <label class="form-label" for="e-phone-{{ u['id'] }}">التليفون</label>
+            <input class="form-control" type="text" id="e-phone-{{ u['id'] }}" name="phone"
+                   maxlength="40" value="{{ u['phone'] or '' }}">
+          </div>
+        </div>
+        <div class="maint-row">
+          <div>
+            <label class="form-label" for="e-role-{{ u['id'] }}">الدور</label>
+            <select class="form-select" id="e-role-{{ u['id'] }}" name="role">
+              {% for key, label in ROLE_LABELS.items() %}
+                <option value="{{ key }}" {% if u['role'] == key %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">حفظ</button>
+          </div>
+        </div>
+      </form>
+    </details>
+
+    <div class="user-card-actions">
+      <form method="post" action="{{ url_for('user_password', user_id=u['id']) }}" class="inline-form">
+        <label class="form-label" for="pw-{{ u['id'] }}">كلمة مرور جديدة</label>
+        <input class="form-control" type="password" id="pw-{{ u['id'] }}" name="password"
+               autocomplete="new-password" minlength="8" placeholder="٨ حروف على الأقل" required>
+        <button class="btn btn-light" type="submit">اعيّن</button>
+      </form>
+      {% if u['is_active'] %}
+        <form method="post" action="{{ url_for('user_status', user_id=u['id']) }}"
+              onsubmit="return confirm('تأكيد إيقاف حساب {{ u['full_name'] }}؟ تذاكره وسجله هيفضلوا زي ما هما.');">
+          <input type="hidden" name="action" value="deactivate">
+          <button class="btn btn-outline-danger" type="submit" {% if u['id'] == g.user['id'] %}disabled{% endif %}>أوقف الحساب</button>
+        </form>
+      {% else %}
+        <form method="post" action="{{ url_for('user_status', user_id=u['id']) }}">
+          <input type="hidden" name="action" value="activate">
+          <button class="btn btn-light" type="submit">رجّع الحساب</button>
+        </form>
+      {% endif %}
+    </div>
+  </section>
+{% endfor %}
+{% endblock %}

@@ -45,7 +45,12 @@
           {% for row in rows %}
             <tr>
               <td><bdi class="mono" dir="ltr">{{ row['at'][:16] }}</bdi></td>
-              <td>{{ row['user_name'] }}</td>
+              <td class="who-cell">
+                {% if row['user_photo'] %}
+                  <img class="avatar avatar-photo xs" src="{{ url_for('avatar_file', filename=row['user_photo']) }}" alt="">
+                {% endif %}
+                {{ row['user_name'] }}
+              </td>
               <td><span class="badge act-{{ row['action'] }}">{{ ACTIVITY_ACTIONS[row['action']] }}</span></td>
               <td class="muted">{{ ACTIVITY_TYPES[row['record_type']] }}</td>
               <td>{{ row['record_label'] }}</td>

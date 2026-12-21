@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}الملف الشخصي{% endblock %}
+{% block heading %}الملف الشخصي{% endblock %}
+{% block subheading %}بياناتك وصورتك وكلمة المرور{% endblock %}
+
+{% block content %}
+<div class="detail-grid">
+  <div class="detail-main">
+    <section class="panel">
+      <h2 class="section-title">بياناتي</h2>
+      <form method="post" action="{{ url_for('profile_details') }}">
+        <div class="maint-row">
+          <div>
+            <label class="form-label" for="p-name">الاسم</label>
+            <input class="form-control" type="text" id="p-name" name="full_name" maxlength="120"
+                   value="{{ user['full_name'] }}" required>
+          </div>
+          <div>
+            <label class="form-label" for="p-title">المسمى الوظيفي</label>
+            <input class="form-control" type="text" id="p-title" name="job_title" maxlength="120"
+                   value="{{ user['job_title'] or '' }}" placeholder="مثال: مدير تقنية المعلومات">
+          </div>
+          <div>
+            <label class="form-label" for="p-phone">التليفون</label>
+            <input class="form-control" type="text" id="p-phone" name="phone" maxlength="40"
+                   value="{{ user['phone'] or '' }}" placeholder="01xxxxxxxxx">
+          </div>
+        </div>
+        <small class="hint d-block mb-3">
+          الاسم والمسمى بيظهروا في القائمة الجانبية وفي سجل النشاط.
+        </small>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">حفظ البيانات</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2 class="section-title">كلمة المرور</h2>
+      <form method="post" action="{{ url_for('profile_password') }}">
+        <div class="maint-row">
+          <div>
+            <label class="form-label" for="p-current">كلمة المرور الحالية</label>
+            <input class="form-control" type="password" id="p-current" name="current_password"
+                   autocomplete="current-password" required>
+          </div>
+          <div>
+            <label class="form-label" for="p-new">كلمة المرور الجديدة</label>
+            <input class="form-control" type="password" id="p-new" name="new_password"
+                   autocomplete="new-password" minlength="8" required>
+          </div>
+          <div>
+            <label class="form-label" for="p-confirm">تأكيد كلمة المرور</label>
+            <input class="form-control" type="password" id="p-confirm" name="confirm_password"
+                   autocomplete="new-password" minlength="8" required>
+          </div>
+        </div>
+        <small class="hint d-block mb-3">٨ حروف على الأقل، ومختلفة عن كلمة المرور الحالية.</small>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">غيّر كلمة المرور</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <aside class="detail-side">
+    <section class="panel">
+      <h2 class="section-title">صورتي</h2>
+      <div class="profile-photo">
+        {% if user['photo'] %}
+          <img class="avatar avatar-photo big" src="{{ url_for('avatar_file', filename=user['photo']) }}" alt="">
+        {% else %}
+          <span class="avatar big">{{ user['full_name'][:1] }}</span>
+        {% endif %}
+      </div>
+      <form method="post" action="{{ url_for('profile_photo') }}" enctype="multipart/form-data">
+        <label class="form-label" for="p-photo">صورة جديدة</label>
+        <input class="form-control mb-3" type="file" id="p-photo" name="photo"
+               accept="image/png,image/jpeg,image/gif,image/webp" required>
+        <button class="btn btn-primary w-100" type="submit">ارفع الصورة</button>
+      </form>
+      {% if user['photo'] %}
+        <form method="post" action="{{ url_for('profile_photo_delete') }}" class="mt-2">
+          <button class="btn btn-light w-100" type="submit">شيل الصورة</button>
+        </form>
+      {% endif %}
+      <small class="hint d-block mt-3">
+        PNG أو JPG أو GIF أو WebP، وأقصى حجم ٢ ميجابايت. الصورة بتتخزن على السيرفر
+        ومش بتتحفظ في الكود.
+      </small>
+    </section>
+
+    <section class="panel">
+      <h2 class="section-title">الحساب</h2>
+      <dl class="meta-list">
+        <dt>اسم المستخدم</dt><dd class="mono">{{ user['username'] }}</dd>
+        <dt>الدور</dt><dd>{{ ROLE_LABELS[user['role']] }}</dd>
+        <dt>الحالة</dt>
+        <dd>
+          {% if user['is_active'] %}
+            <span class="badge act-created">شغال</span>
+          {% else %}
+            <span class="badge act-deleted">موقوف</span>
+          {% endif %}
+        </dd>
+        <dt>من تاريخ</dt><dd>{{ user['created_at']|dt }}</dd>
+      </dl>
+      <small class="hint d-block mt-2">اسم المستخدم والدور بيتغيروا من صفحة المستخدمين عند مدير النظام.</small>
+    </section>
+  </aside>
+</div>
+{% endblock %}
