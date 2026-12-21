@@ -206,6 +206,9 @@ def test_the_installer_writes_a_daily_timer(app_dir, tmp_path):
     timer = (units / "it-helpdesk-backup.timer").read_text(encoding="utf-8")
 
     assert "scripts/backup.sh" in service
+    # The Drive copy rides along in the same job, not a second timer.
+    assert "ExecStartPost=/bin/bash" in service
+    assert "scripts/upload-drive.sh" in service
     assert "WorkingDirectory=" + str(app_dir) in service
     assert "OnCalendar=*-*-* 02:30:00" in timer
     assert "Persistent=true" in timer
