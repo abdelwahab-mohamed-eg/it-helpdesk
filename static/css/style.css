@@ -85,6 +85,11 @@ a:hover { color: var(--brand-dark); text-decoration: underline; }
   font-weight: 700; flex: 0 0 auto;
 }
 .avatar.sm { width: 28px; height: 28px; font-size: .8rem; }
+.avatar-photo { object-fit: cover; background: #22304c; }
+.avatar-photo.xs { width: 22px; height: 22px; }
+.who-cell { display: flex; align-items: center; gap: 7px; }
+a.user-chip { text-decoration: none; border-radius: 10px; padding: 6px; margin: -6px -6px 4px; }
+a.user-chip:hover { background: rgba(255, 255, 255, .06); }
 .user-meta { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
 .user-meta strong { color: #fff; font-size: .88rem; font-weight: 600; }
 .user-meta small { color: #8fa0bd; font-size: .74rem; }
@@ -588,6 +593,25 @@ textarea.form-control { line-height: 1.6; }
 .badge.mk-part { background: #fef0c7; color: #b54708; }
 .badge.mk-install { background: #e8eefa; color: #1d4ed8; }
 .badge.mk-inspection { background: #e7f6ec; color: #067647; }
+/* ----------------------------------------------------- profile and users */
+.profile-photo { display: grid; place-items: center; margin-bottom: 14px; }
+.avatar.big { width: 96px; height: 96px; font-size: 2rem; }
+.user-card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.user-card-id { display: flex; flex-direction: column; line-height: 1.3; }
+.user-card-id strong { font-size: .95rem; }
+.user-card-id small { color: #667085; font-size: .78rem; }
+.user-card-tickets { margin-inline-start: auto; color: #475467; font-size: .8rem; }
+.badge.role-admin { background: #e8eefa; color: #1d4ed8; }
+.badge.role-technician { background: #eef1f6; color: #475467; }
+.badge.role-self { background: #fef0c7; color: #b54708; }
+.user-card.inactive { opacity: .78; }
+.user-card-edit { margin-top: 10px; }
+.user-card-edit summary { cursor: pointer; color: #2f7bff; font-size: .85rem; margin-bottom: 6px; }
+.user-card-actions { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; margin-top: 10px; }
+.inline-form { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.inline-form .form-label { margin-bottom: 2px; }
+.inline-form .form-control { max-width: 220px; }
+
 /* ---------------------------------------------------------- activity log */
 .badge.act-created { background: #e7f6ec; color: #067647; }
 .badge.act-edited { background: #e8eefa; color: #1d4ed8; }
