@@ -627,7 +627,28 @@ textarea.form-control { line-height: 1.6; }
 .move-from { color: #667085; }
 .move-arrow { color: #98a2b3; }
 .move-to { font-weight: 600; color: #16233b; }
+
+/* ---------------------------------------------- استلام العهدة (the return) */
+/* The device is back in the store: one line at the top of the page says so,
+   with the date it came back and where it is now. */
+.return-strip {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: #eefaf1; border: 1px solid #b7e4c7; border-radius: 10px;
+  padding: 10px 14px; margin-bottom: 14px; font-size: .88rem; color: #14532d;
+}
+.return-strip-where { margin-inline-start: auto; }
+.badge.ret-good { background: #e7f6ec; color: #067647; }
+.badge.ret-faulty { background: #fef0c7; color: #b54708; }
+.badge.ret-broken { background: #fde8e6; color: #b32318; }
+.badge.ret-undone { background: #eef1f6; color: #667085; }
+.badge.act-restored { background: #fef0c7; color: #b54708; }
+/* The return form puts the person in the widest column: a name plus a
+   department is longer than a date or a condition. */
+.return-form .maint-row.mv-top { grid-template-columns: .8fr 1.5fr 1fr; }
+.maint-item.is-undone .maint-desc, .maint-item.is-undone .move-to { color: #98a2b3; }
+.maint-item.is-undone .move-to { text-decoration: line-through; }
 @media (max-width: 720px) {
   .maint-row { grid-template-columns: 1fr; }
   .move-path { flex-wrap: wrap; }
+  .return-strip-where { margin-inline-start: 0; }
 }

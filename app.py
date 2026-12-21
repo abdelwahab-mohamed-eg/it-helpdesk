@@ -140,6 +140,22 @@ HANDOVER_STATES = {
 }
 
 
+# What state the device came back in when the employee returned it. Recorded
+# with the return, so the page can say a laptop came back with a cracked
+# screen, and so the store knows what to do with it next.
+RETURN_CONDITIONS = {
+    "good": "سليم",
+    "faulty": "به عيب",
+    "broken": "تالف",
+}
+
+
+# Where a device goes back to when the person recording the return does not
+# name a place: the store. It is only the default in the form; the field stays
+# editable, because a branch may have its own store.
+DEFAULT_RETURN_LOCATION = "المخزن الرئيسي"
+
+
 # What a maintenance entry is. The four cover what an IT desk actually records
 # on a device: a repair, a part swapped out, software or hardware installed, and
 # a check-up that found nothing to fix.
@@ -180,6 +196,7 @@ ACTIVITY_TYPES = {
     "employee": "موظف",
     "ticket": "تذكرة",
     "handover": "عهدة",
+    "return": "استلام عهدة",
     "maintenance": "صيانة",
     "movement": "حركة",
 }
@@ -188,6 +205,7 @@ ACTIVITY_ACTIONS = {
     "created": "إضافة",
     "edited": "تعديل",
     "deleted": "حذف",
+    "restored": "تراجع",
 }
 
 # Field names in the app's own words, for the "what changed" column. The log
@@ -204,6 +222,10 @@ ACTIVITY_FIELD_LABELS = {
     "notes": "ملاحظات",
     "delivered_at": "تاريخ التسليم",
     "handover_state": "حالة التسليم",
+    "returned_at": "تاريخ الاستلام",
+    "returned_by": "اللي رجّعها",
+    "condition": "حالة الجهاز",
+    "reversed_at": "ملغية",
     "full_name": "الاسم",
     "department": "القسم",
     "email": "الإيميل",
@@ -555,7 +577,7 @@ DIGIT_TRANSLATION = str.maketrans(
 )
 
 
-def parse_delivery_date(value):
+def parse_delivery_date(value, label="تاريخ التسليم"):
     """A delivery date as YYYY-MM-DD, or (None, message when it cannot be read)."""
     text = (value or "").strip()
     if not text:
@@ -569,9 +591,9 @@ def parse_delivery_date(value):
         except ValueError:
             continue
         if not (1990 <= parsed.year <= 2099):
-            return None, f"تاريخ التسليم مش منطقي: {text}"
+            return None, f"{label} مش منطقي: {text}"
         return parsed.isoformat(), None
-    return None, "تاريخ التسليم مش مفهوم. اكتبه كده: 2026-12-20 أو 20/12/2026"
+    return None, f"{label} مش مفهوم. اكتبه كده: 2026-12-20 أو 20/12/2026"
 
 
 def fmt_size(gb):
@@ -791,6 +813,81 @@ def apply_movement(conn, asset_id, values):
         "UPDATE assets SET location = ?, employee_id = ?, updated_at = ? WHERE id = ?",
         (values["to_branch"], values["to_employee_id"], now().isoformat(sep=" "), asset_id),
     )
+
+
+def return_values(conn, asset, form):
+    """Read and check one return (استلام العهدة). Returns (values, error).
+
+    The device comes back from the person holding it, so the entry keeps the
+    name of whoever brought it, the place it landed and the condition it came
+    back in. The holder is read from the device, not from the form: the return
+    is the end of that handover, and the undo puts it back.
+    """
+    returned_at, error = parse_delivery_date(form.get("returned_at"), "تاريخ الاستلام")
+    if error:
+        return None, error
+    if not returned_at:
+        returned_at = now().date().isoformat()
+
+    condition = (form.get("condition") or "good").strip()
+    if condition not in RETURN_CONDITIONS:
+        return None, "حالة الجهاز مش معروفة"
+
+    location = clean_text(form.get("location"))[:120]
+    if not location:
+        return None, "اكتب المكان اللي الجهاز رجع له"
+
+    # Who brought it back: someone on the employee list, or a name typed by
+    # hand for a driver, a storekeeper or anyone else not in the list.
+    choice = (form.get("returned_by_employee_id") or "").strip()
+    typed = clean_text(form.get("returned_by"))[:120]
+    employee_id, returned_by = None, typed
+    if choice:
+        if not choice.isdigit():
+            return None, "الموظف مش معروف"
+        row = conn.execute(
+            "SELECT id, full_name FROM employees WHERE id = ?", (int(choice),)
+        ).fetchone()
+        if row is None:
+            return None, "الموظف مش معروف"
+        employee_id, returned_by = row["id"], row["full_name"]
+    if not returned_by:
+        return None, "اكتب مين رجّع الجهاز"
+
+    return (
+        {
+            "returned_at": returned_at,
+            "returned_by": returned_by,
+            "returned_by_employee_id": employee_id,
+            "location": location,
+            "condition": condition,
+            "note": clean_text(form.get("note"))[:300] or None,
+        },
+        None,
+    )
+
+
+def returns_for(conn, asset_id):
+    """Every return recorded for a device, newest first."""
+    return conn.execute(
+        """
+        SELECT r.*, u.full_name AS author_name, ru.full_name AS undone_by_full_name
+        FROM asset_returns r
+        LEFT JOIN users u  ON u.id = r.created_by
+        LEFT JOIN users ru ON ru.id = r.undone_by
+        WHERE r.asset_id = ?
+        ORDER BY r.returned_at DESC, r.id DESC
+        """,
+        (asset_id,),
+    ).fetchall()
+
+
+def open_return(rows):
+    """The newest return that has not been undone, or None."""
+    for row in rows:
+        if not row["undone_at"]:
+            return row
+    return None
 
 
 def active_admin_count(conn):
@@ -1373,6 +1470,8 @@ def create_app():
             "HANDOVER_STATES": HANDOVER_STATES,
             "MAINTENANCE_KINDS": MAINTENANCE_KINDS,
             "MOVEMENT_REASONS": MOVEMENT_REASONS,
+            "RETURN_CONDITIONS": RETURN_CONDITIONS,
+            "DEFAULT_RETURN_LOCATION": DEFAULT_RETURN_LOCATION,
             "ACTIVITY_TYPES": ACTIVITY_TYPES,
             "ACTIVITY_ACTIONS": ACTIVITY_ACTIONS,
             "ROLE_LABELS": ROLE_LABELS,
@@ -2616,6 +2715,11 @@ def create_app():
                 "SELECT DISTINCT location FROM assets WHERE location IS NOT NULL AND location <> '' ORDER BY location"
             ).fetchall()
         ]
+        returns = returns_for(conn, asset_id)
+        latest_return = open_return(returns)
+        # The device is back in the store when the last thing that happened to
+        # it was a return: nobody holds it, and that return was not undone.
+        back_in_custody = latest_return is not None and not asset["employee_id"]
         edit_id = request.args.get("edit", type=int)
         editing = None
         if edit_id and g.user["role"] == "admin":
@@ -2642,6 +2746,9 @@ def create_app():
             open_tickets=open_tickets_for(conn, asset),
             editing=editing,
             movements=movements,
+            returns=returns,
+            latest_return=latest_return,
+            back_in_custody=back_in_custody,
             editing_move=editing_move,
             locations=locations,
             state_label=asset_state_label(asset),
@@ -2971,6 +3078,190 @@ def create_app():
         else:
             flash("تم إلغاء ربط الجهاز بالموظف", "success")
         return redirect(url_for("asset_detail", asset_id=asset_id))
+
+    # ------------------------------------------------- استلام العهدة (return)
+    @app.route("/assets/<int:asset_id>/return", methods=("POST",))
+    @login_required
+    def asset_return(asset_id):
+        """The employee brought the device back: take it into the store.
+
+        One action records the whole thing, because the four halves of it are
+        only true together: the device leaves the person holding it, its own
+        location becomes the place it came back to, its status becomes «في
+        المخزن», and a line lands in the movement log. The activity log gets a
+        line too, so an admin can see who received it and when.
+        """
+        conn = db.get_db()
+        asset = conn.execute(
+            """
+            SELECT a.*, e.full_name AS employee_name
+            FROM assets a LEFT JOIN employees e ON e.id = a.employee_id
+            WHERE a.id = ?
+            """,
+            (asset_id,),
+        ).fetchone()
+        if asset is None:
+            abort(404)
+        back = url_for("asset_detail", asset_id=asset_id) + "#returns"
+        if not asset["employee_id"]:
+            flash("الجهاز مش في عهدة حد دلوقتي، فمفيش حاجة تتستلم", "danger")
+            return redirect(back)
+
+        values, error = return_values(conn, asset, request.form)
+        if error:
+            flash(error, "danger")
+            return redirect(back)
+
+        stamp = now().isoformat(sep=" ")
+        from_label = asset_state_label(asset)
+        note = f"استلام العهدة · {RETURN_CONDITIONS[values['condition']]}"
+        if values["note"]:
+            note = f"{note} — {values['note']}"
+
+        cur = conn.execute(
+            """
+            INSERT INTO asset_movements
+                (asset_id, moved_at, from_label, to_label, to_branch, to_employee_id,
+                 reason, note, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                asset_id,
+                values["returned_at"],
+                from_label,
+                values["location"],
+                values["location"],
+                None,
+                "returned",
+                note,
+                g.user["id"],
+                stamp,
+                stamp,
+            ),
+        )
+        movement_id = cur.lastrowid
+
+        # The snapshot is what the undo puts back. It is taken here, inside the
+        # same transaction, so it can never disagree with what was overwritten.
+        conn.execute(
+            """
+            INSERT INTO asset_returns
+                (asset_id, returned_at, returned_by, returned_by_employee_id, location,
+                 condition, note, prev_status, prev_location, prev_employee_id,
+                 prev_delivered_at, prev_handover_state, movement_id, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                asset_id,
+                values["returned_at"],
+                values["returned_by"],
+                values["returned_by_employee_id"],
+                values["location"],
+                values["condition"],
+                values["note"],
+                asset["status"],
+                asset["location"],
+                asset["employee_id"],
+                asset["delivered_at"],
+                asset["handover_state"],
+                movement_id,
+                g.user["id"],
+                stamp,
+            ),
+        )
+        conn.execute(
+            """
+            UPDATE assets
+               SET employee_id = NULL, location = ?, status = 'in_stock',
+                   delivered_at = NULL, handover_state = 'not_received', updated_at = ?
+             WHERE id = ?
+            """,
+            (values["location"], stamp, asset_id),
+        )
+        log_activity(
+            conn, "created", "return", asset_id,
+            f"{asset['asset_tag']} · رجّعها {values['returned_by']} · {values['location']}",
+        )
+        conn.commit()
+        flash(
+            f"تم استلام العهدة من {values['returned_by']}، والجهاز بقى في المخزن في {values['location']}",
+            "success",
+        )
+        return redirect(back)
+
+    @app.route("/returns/<int:return_id>/undo", methods=("POST",))
+    @admin_required
+    def asset_return_undo(return_id):
+        """An admin takes back a return recorded by mistake.
+
+        The device goes back to exactly the status, place and holder it had
+        before the return, the return is marked undone, and the movement line
+        it wrote is marked cancelled (the line itself stays: history is never
+        rewritten). The activity log says who undid it.
+        """
+        conn = db.get_db()
+        entry = conn.execute(
+            "SELECT * FROM asset_returns WHERE id = ?", (return_id,)
+        ).fetchone()
+        if entry is None:
+            abort(404)
+        asset = conn.execute(
+            "SELECT * FROM assets WHERE id = ?", (entry["asset_id"],)
+        ).fetchone()
+        if asset is None:
+            abort(404)
+        back = url_for("asset_detail", asset_id=entry["asset_id"]) + "#returns"
+
+        if entry["undone_at"]:
+            flash("الاستلام ده اتلغى قبل كده", "danger")
+            return redirect(back)
+        # Only the newest open return can be undone: the ones before it were
+        # already replaced by it, so restoring them would put back a state the
+        # device has since left.
+        newest = open_return(returns_for(conn, entry["asset_id"]))
+        if newest is None or newest["id"] != entry["id"]:
+            flash("ينفع تتراجع عن آخر استلام بس", "danger")
+            return redirect(back)
+
+        stamp = now().isoformat(sep=" ")
+        conn.execute(
+            """
+            UPDATE assets
+               SET employee_id = ?, location = ?, status = ?, delivered_at = ?,
+                   handover_state = ?, updated_at = ?
+             WHERE id = ?
+            """,
+            (
+                entry["prev_employee_id"],
+                entry["prev_location"],
+                entry["prev_status"] or "in_use",
+                entry["prev_delivered_at"],
+                entry["prev_handover_state"] or "not_received",
+                stamp,
+                entry["asset_id"],
+            ),
+        )
+        conn.execute(
+            """
+            UPDATE asset_returns
+               SET undone_at = ?, undone_by = ?, undone_by_name = ?
+             WHERE id = ?
+            """,
+            (stamp, g.user["id"], g.user["full_name"], return_id),
+        )
+        if entry["movement_id"]:
+            conn.execute(
+                "UPDATE asset_movements SET reversed_at = ?, updated_at = ? WHERE id = ?",
+                (stamp, stamp, entry["movement_id"]),
+            )
+        log_activity(
+            conn, "restored", "return", entry["asset_id"],
+            f"{asset['asset_tag']} · تراجع عن استلام العهدة ({entry['returned_at']})",
+            [ACTIVITY_FIELD_LABELS[key] for key in ("status", "location", "employee_id")],
+        )
+        conn.commit()
+        flash("اتلغى الاستلام ورجع الجهاز زي ما كان", "success")
+        return redirect(back)
 
     @app.route("/assets/<int:asset_id>/receipt")
     @login_required

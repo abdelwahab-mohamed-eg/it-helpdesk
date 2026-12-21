@@ -187,6 +187,12 @@ COLUMN_MIGRATIONS = {
     "asset_disks": [
         ("media_type", "TEXT"),
     ],
+    "asset_movements": [
+        # Set when an admin undid the return that wrote the line. The line
+        # stays in the log (history is never rewritten); this only says it no
+        # longer describes where the device is.
+        ("reversed_at", "TEXT"),
+    ],
     "users": [
         ("job_title", "TEXT"),
         ("phone", "TEXT"),
@@ -266,6 +272,30 @@ TABLE_MIGRATIONS = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_asset_movements_asset ON asset_movements(asset_id)",
+    """
+    CREATE TABLE IF NOT EXISTS asset_returns (
+        id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id               INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        returned_at            TEXT NOT NULL,
+        returned_by            TEXT NOT NULL,
+        returned_by_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+        location               TEXT NOT NULL,
+        condition              TEXT NOT NULL DEFAULT 'good',
+        note                   TEXT,
+        prev_status            TEXT,
+        prev_location          TEXT,
+        prev_employee_id       INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+        prev_delivered_at      TEXT,
+        prev_handover_state    TEXT,
+        movement_id            INTEGER REFERENCES asset_movements(id) ON DELETE SET NULL,
+        created_by             INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at             TEXT NOT NULL,
+        undone_at              TEXT,
+        undone_by              INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        undone_by_name         TEXT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_asset_returns_asset ON asset_returns(asset_id)",
     """
     CREATE TABLE IF NOT EXISTS activity_log (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
