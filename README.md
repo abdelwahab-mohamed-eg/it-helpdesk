@@ -193,15 +193,22 @@ docker compose logs helpdesk | grep -A2 "Admin account"
 - فوق صفحة الجهاز شريط أخضر بيقول إن العهدة اتستلمت، وامتى، ومن مين، والجهاز فين.
 - **تراجع** (أدمن بس) بيرجع حالة الجهاز ومكانه وحائزه وتاريخ التسليم زي ما كانوا قبل
   الاستلام، وبيعلّم سطر الحركة «ملغية»، ويسجل مين تراجع. السطور مابتتمسحش.
+- التراجع على **آخر استلام** بس، والاستلام اللي اتلغى بيفضل في السجل معلّم «اتلغى»
+  بمين وامتى.
+- تسجيل الاستلام متاح لأي حد داخل بحسابه (زي حركة الأجهزة والصيانة)؛ التراجع للأدمن بس.
+- الزرار والقسم بيظهروا للجهاز اللي في عهدة حد بس. الجهاز اللي في المخزن مفيش حاجة
+  تتستلم منه.
 - بيانات الجهاز التانية (السيريال، تاريخ الشراء، الملاحظات، المواصفات) مابتتغيرش.
 
 ### سجل النشاط
 
 صفحة للأدمن بس، من القائمة الجانبية:
 
-- كل إضافة أو تعديل أو حذف على جهاز أو موظف أو تذكرة أو عهدة أو سطر صيانة أو حركة
-  بيتسجل لوحده: الوقت، مين عملها، العملية، نوع السجل، واسم السجل أو كوده، والحقول
-  اللي اتغيرت (أسماء الحقول بس، مش القيم القديمة والجديدة).
+- كل إضافة أو تعديل أو حذف على جهاز أو موظف أو تذكرة أو عهدة أو استلام عهدة أو سطر
+  صيانة أو حركة بيتسجل لوحده: الوقت، مين عملها، العملية، نوع السجل، واسم السجل أو
+  كوده، والحقول اللي اتغيرت (أسماء الحقول بس، مش القيم القديمة والجديدة).
+- الأنواع اللي تفلتر بيها: مستخدم، جهاز، موظف، تذكرة، عهدة، **استلام عهدة**، صيانة،
+  حركة. والعمليات: إضافة، تعديل، حذف، و**تراجع**، اللي بيتكتب لما أدمن يلغي استلام عهدة.
 - الفلترة بالتاريخ من/إلى، وبالشخص، وبالنوع.
 - السطر بيفضل موجود حتى لو السجل نفسه اتحذف، لأن الاسم محفوظ في السطر.
 - الصفحة للقراءة بس: مفيش تعديل ولا حذف منها.
@@ -555,13 +562,47 @@ Adding is open to anyone signed in; editing and deleting are admin-only. Only
 the newest entry describes where the device is now, so only that one moves the
 device again when it is corrected; older lines are history.
 
+### Device return (استلام العهدة)
+
+When an employee brings the device back, the device page carries a **استلام
+العهدة** button in the topbar (it appears only while the device is assigned to
+someone) that jumps to the return panel.
+
+The fields are the date it came back (today by default), who brought it (the
+holder is pre-selected, or type a name for a driver or a storekeeper who is not
+on the employee list), where it landed (المخزن الرئيسي by default, with the
+locations already used offered as you type), the condition it came back in
+(سليم / به عيب / تالف) and an optional note.
+
+Confirming it does the four things that are only true together: the device
+leaves its holder, its status becomes في المخزن, its own location becomes the
+place it came back to, and a «رجع للفرع» line lands in the movement log with the
+condition and the note in it. The activity log gets an استلام عهدة line. The
+page then says so at the top - a green strip with the status, the date, who
+brought it, where it is now and the condition - the custody panel gains a «آخر
+استلام» line, and the return is listed with its undo.
+
+Recording a return is open to anyone signed in, like the other device forms.
+**تراجع** is admin-only: it puts back the status, location, holder, delivery
+date and handover state exactly as they were snapshotted before the return,
+marks the return undone with who did it and when, and writes a تراجع line in the
+activity log. The movement line the return wrote stays in the log marked
+«ملغية»: history is never rewritten, and the line stops describing where the
+device is. Only the newest open return can be undone - the ones before it were
+already replaced by it.
+
+A device in the store has nobody holding it, so there is nothing to take back:
+the form is hidden and the route refuses it. Assign it to a person, or record a
+movement, to move it on from there.
+
 ### Activity log
 
 An admin-only, read-only page listing who changed what: devices, employees,
-tickets, handovers, maintenance entries and movements, with the action
-(created, edited, deleted), the record's name or code and the names of the
-fields that changed - never a before/after dump. It filters by date range,
-person and record type, and a line outlives the record it describes.
+tickets, handovers, device returns, maintenance entries and movements, with the
+action (created, edited, deleted, and تراجع when an admin undoes a return), the
+record's name or code and the names of the fields that changed - never a
+before/after dump. It filters by date range, person and record type, and a line
+outlives the record it describes.
 
 Each change writes exactly one row in the same transaction as the change
 itself, so a change can never land without its line, and no normal page pays
@@ -814,7 +855,20 @@ asset_disks(id, asset_id → assets, disk_index, model, interface, media_type, s
             reported_at)   -- the physical disks, one row per drive
 asset_volumes(id, asset_id → assets, letter, label, filesystem, size_gb, free_gb,
               disk_index, disk_model, reported_at)
+asset_movements(id, asset_id → assets, moved_at, from_label, to_label, to_branch,
+              to_employee_id → employees, reason, note, created_by → users,
+              created_at, updated_at, reversed_at)
+asset_returns(id, asset_id → assets, returned_at, returned_by,
+              returned_by_employee_id → employees, location, condition, note,
+              prev_status, prev_location, prev_employee_id, prev_delivered_at,
+              prev_handover_state, movement_id → asset_movements,
+              created_by → users, created_at, undone_at, undone_by → users,
+              undone_by_name)
 ```
+
+The `prev_*` columns on `asset_returns` are the snapshot an undo puts back;
+`asset_movements.reversed_at` marks the line a return wrote once that return is
+undone, so the line stays in the log without claiming to be where the device is.
 
 Foreign keys are enforced (`PRAGMA foreign_keys = ON`). Deleting an employee
 leaves their assets in place with no holder, and deleting a ticket removes its
@@ -853,11 +907,17 @@ static/css/style.css       layout, panels, status colours
 static/vendor/             Bootstrap 5 RTL (css + js)
 static/screenshots/        screenshots used in this README
 scripts/capture_screenshots.py
-tests/                     test_app.py, test_public_request.py, test_asset_report.py,
-                           test_asset_handover.py, test_asset_volumes.py,
-                           test_asset_export.py, test_asset_disks.py,
-                           test_employee_import.py, test_employee_picker.py,
-                           test_onboarding.py, test_glpi_import.py
+tests/                     test_activity_log.py, test_app.py, test_asset_disks.py,
+                           test_asset_export.py, test_asset_handover.py,
+                           test_asset_maintenance.py, test_asset_movements.py,
+                           test_asset_report.py, test_asset_report_columns.py,
+                           test_asset_return.py, test_asset_volumes.py,
+                           test_backup_scripts.py, test_employee_import.py,
+                           test_employee_picker.py, test_glpi_import.py,
+                           test_notifications.py, test_onboarding.py,
+                           test_profile.py, test_public_request.py,
+                           test_quick_search.py, test_report_branding.py,
+                           test_upload_drive.py, test_users.py
 ```
 
 ### Tests
@@ -867,10 +927,13 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-318 tests: login and role checks, ticket creation and its SLA deadline, the
-comment → close flow, asset creation and assignment, list filters, the public
-request page (employee matching, unknown names, honeypot, per-address limit, the
-additive schema migration), the production scripts (empty database, admin
+343 tests: login and role checks, ticket creation and its SLA deadline, the
+comment → close flow, asset creation and assignment, list filters, the device
+return and its undo (holder, status and location on the way back, the movement
+and activity lines it writes, a technician refused the undo, an older return not
+undone over a newer one, the additive migration), the public request page
+(employee matching, unknown names, honeypot, per-address limit, the additive
+schema migration), the production scripts (empty database, admin
 creation, password reset, CSV import idempotency, Arabic labels, bad rows, dry
 run, backup retention) and the GLPI importer (id mapping, status and type
 translation, tickets as closed history, re-run safety, refusing the wrong file).
