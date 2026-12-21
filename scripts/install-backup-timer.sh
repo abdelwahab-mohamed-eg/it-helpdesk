@@ -16,7 +16,8 @@ say() { printf '%s\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 [ -f "$APP_DIR/scripts/backup.sh" ] || fail "scripts/backup.sh is missing from $APP_DIR."
-chmod +x "$APP_DIR/scripts/backup.sh" "$APP_DIR/scripts/restore.sh" 2>/dev/null || true
+chmod +x "$APP_DIR/scripts/backup.sh" "$APP_DIR/scripts/restore.sh" \
+    "$APP_DIR/scripts/upload-drive.sh" 2>/dev/null || true
 mkdir -p "$APP_DIR/backups"
 chmod 700 "$APP_DIR/backups"
 
@@ -42,6 +43,10 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=$APP_DIR
 ExecStart=/bin/bash $APP_DIR/scripts/backup.sh
+# The Drive copy runs straight after a good backup, in the same job: one timer.
+# It exits 0 while the remote is not configured yet, so a missing Drive setup
+# never marks the nightly backup as failed.
+ExecStartPost=/bin/bash $APP_DIR/scripts/upload-drive.sh
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
@@ -79,6 +84,6 @@ say "Nightly backup installed: every day at $AT (systemd timer, catches up if th
 say ""
 systemctl list-timers --all "$SERVICE_NAME.timer" --no-pager 2>/dev/null | sed 's/^/  /' || true
 say ""
-say "Run one now:      sudo bash $APP_DIR/scripts/backup.sh"
+say "Run one now:      sudo bash $APP_DIR/scripts/backup.sh && sudo bash $APP_DIR/scripts/upload-drive.sh"
 say "Watch the log:    tail -f $APP_DIR/backups/backup.log"
 say "Check an archive: bash $APP_DIR/scripts/restore.sh --verify <archive>"
