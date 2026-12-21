@@ -10,9 +10,20 @@
   {% if g.user['role'] == 'admin' %}
     <a class="btn btn-primary" href="{{ url_for('asset_edit', asset_id=asset['id']) }}">تعديل البيانات</a>
   {% endif %}
+  {% if asset['employee_id'] %}
+    <a class="btn btn-dark" href="#returns">استلام العهدة</a>
+  {% endif %}
 {% endblock %}
 
 {% block content %}
+{% if back_in_custody %}
+  <div class="return-strip">
+    <span class="badge as-in_stock">{{ ASSET_STATUSES[asset['status']] }}</span>
+    <span>العهدة اتستلمت في <bdi dir="ltr">{{ latest_return['returned_at'] }}</bdi> من <b>{{ latest_return['returned_by'] }}</b></span>
+    <span class="return-strip-where">مكانها دلوقتي: <b>{{ latest_return['location'] }}</b></span>
+    <span class="badge ret-{{ latest_return['condition'] }}">{{ RETURN_CONDITIONS[latest_return['condition']] }}</span>
+  </div>
+{% endif %}
 <div class="detail-grid">
   <div class="detail-main">
     <section class="panel">
@@ -440,6 +451,7 @@
                   <span class="move-arrow">←</span>
                   <span class="move-to">{{ m['to_label'] }}</span>
                 </span>
+                {% if m['reversed_at'] %}<span class="badge ret-undone">ملغية</span>{% endif %}
                 {% if g.user['role'] == 'admin' %}
                   <span class="maint-actions">
                     <a class="btn btn-sm btn-light" href="{{ url_for('asset_detail', asset_id=asset['id'], move=m['id']) }}#movements">تعديل</a>
@@ -459,6 +471,112 @@
         </ul>
       {% else %}
         <p class="empty">لسه مفيش حركة مسجلة للجهاز ده.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel" id="returns">
+      <h2 class="section-title">
+        استلام العهدة
+        {% if returns %}<span class="count-pill">{{ returns|length }}</span>{% endif %}
+      </h2>
+
+      <datalist id="return-locations">
+        {% for loc in locations %}<option value="{{ loc }}">{% endfor %}
+        <option value="{{ DEFAULT_RETURN_LOCATION }}">
+      </datalist>
+
+      {% if asset['employee_id'] %}
+        <form class="maint-form return-form" method="post" action="{{ url_for('asset_return', asset_id=asset['id']) }}">
+          <div class="maint-row mv-top">
+            <div>
+              <label class="form-label" for="r-date">تاريخ الاستلام</label>
+              <input class="form-control" type="text" inputmode="numeric" id="r-date" name="returned_at"
+                     value="{{ TODAY_ISO }}" autocomplete="off">
+            </div>
+            <div>
+              <label class="form-label" for="r-by">مين رجّع الجهاز</label>
+              <select class="form-select" id="r-by" name="returned_by_employee_id"
+                      data-picker data-placeholder="اكتب اسم الموظف…">
+                <option value="">مش في القائمة — اكتب الاسم تحت</option>
+                {% for e in employees %}
+                  <option value="{{ e['id'] }}" data-department="{{ e['department'] }}"
+                          {% if asset['employee_id'] == e['id'] %}selected{% endif %}>{{ e['full_name'] }} — {{ e['department'] }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="form-label" for="r-cond">حالة الجهاز وقت الاستلام</label>
+              <select class="form-select" id="r-cond" name="condition">
+                {% for key, label in RETURN_CONDITIONS.items() %}
+                  <option value="{{ key }}">{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div class="maint-row">
+            <div>
+              <label class="form-label" for="r-loc">الجهاز رجع فين</label>
+              <input class="form-control" type="text" id="r-loc" name="location" maxlength="120"
+                     list="return-locations" value="{{ DEFAULT_RETURN_LOCATION }}">
+            </div>
+            <div>
+              <label class="form-label" for="r-typed">الاسم لو مش في القائمة</label>
+              <input class="form-control" type="text" id="r-typed" name="returned_by" maxlength="120"
+                     placeholder="مثال: سواق الفرع">
+            </div>
+            <div>
+              <label class="form-label" for="r-note">ملاحظة (اختياري)</label>
+              <input class="form-control" type="text" id="r-note" name="note" maxlength="300"
+                     placeholder="مثال: الشاشة فيها خط">
+            </div>
+          </div>
+          <small class="hint d-block mb-3">
+            الجهاز هيتشال من عهدة <b>{{ asset['employee_name'] }}</b>، حالته تتحول لـ«في المخزن»،
+            ومكانه يتسجل المكان اللي رجع فيه، وتتسجل حركة «رجع للفرع» في سجل الحركة لوحدها.
+            البيانات التانية زي ما هي.
+          </small>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">تأكيد الاستلام</button>
+          </div>
+        </form>
+      {% else %}
+        <p class="empty">
+          الجهاز مش في عهدة حد دلوقتي، فمفيش حاجة تتستلم. لو رجع من موظف مسجل هنا،
+          الاستلام بيظهر في السجل تحت.
+        </p>
+      {% endif %}
+
+      {% if returns %}
+        <ul class="maint-list">
+          {% for r in returns %}
+            <li class="maint-item{% if r['undone_at'] %} is-undone{% endif %}">
+              <div class="maint-head">
+                <span class="badge ret-{{ r['condition'] }}">{{ RETURN_CONDITIONS[r['condition']] }}</span>
+                <bdi class="maint-date" dir="ltr">{{ r['returned_at'] }}</bdi>
+                <span class="move-path"><span class="move-to">{{ r['location'] }}</span></span>
+                {% if r['undone_at'] %}
+                  <span class="badge ret-undone">اتلغى</span>
+                {% elif latest_return and r['id'] == latest_return['id'] and g.user['role'] == 'admin' %}
+                  <span class="maint-actions">
+                    <form method="post" action="{{ url_for('asset_return_undo', return_id=r['id']) }}"
+                          onsubmit="return confirm('ترجع الجهاز زي ما كان قبل الاستلام ده؟');">
+                      <button class="btn btn-sm btn-outline-danger" type="submit">تراجع</button>
+                    </form>
+                  </span>
+                {% endif %}
+              </div>
+              <p class="maint-desc">
+                رجّعها: {{ r['returned_by'] }}{% if r['note'] %} — {{ r['note'] }}{% endif %}
+              </p>
+              <div class="maint-meta">
+                {% if r['author_name'] %}<span>استلمها: {{ r['author_name'] }}</span>{% endif %}
+                {% if r['undone_at'] %}
+                  <span>اتلغى بواسطة {{ r['undone_by_full_name'] or '—' }} في <bdi dir="ltr">{{ r['undone_at'][:16] }}</bdi></span>
+                {% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
       {% endif %}
     </section>
   </div>
@@ -489,6 +607,13 @@
           {% else %}<span class="muted">—</span>{% endif %}
         </dd>
         <dt>تاريخ التسليم</dt><dd>{{ asset['delivered_at'] or '—' }}</dd>
+        {% if returns %}
+          <dt>آخر استلام</dt>
+          <dd dir="rtl" style="text-align: right">
+            <bdi dir="ltr">{{ returns[0]['returned_at'] }}</bdi> · {{ returns[0]['location'] }}
+            {% if returns[0]['undone_at'] %}<small class="muted">· اتلغى</small>{% endif %}
+          </dd>
+        {% endif %}
         <dt>الموقع</dt><dd dir="rtl" style="text-align: right">{{ asset['location'] or '—' }}</dd>
         <dt>تاريخ الشراء</dt><dd>{{ asset['purchase_date'] or '—' }}</dd>
         <dt>أضيف في</dt><dd>{{ asset['created_at']|dt }}</dd>
@@ -499,6 +624,10 @@
     {% if g.user['role'] == 'admin' %}
       <section class="panel">
         <h2 class="section-title">ربط الجهاز بموظف</h2>
+        <small class="hint d-block mb-3">
+          الربط بيسجل مين حايز الجهاز. لو الموظف رجّع الجهاز فعلًا، استخدم
+          <a href="#returns">استلام العهدة</a> عشان التاريخ والحركة يتسجلوا.
+        </small>
         <form method="post" action="{{ url_for('asset_assign', asset_id=asset['id']) }}">
           <label class="form-label" for="employee_id">الموظف</label>
           <select class="form-select mb-3" id="employee_id" name="employee_id" data-picker
