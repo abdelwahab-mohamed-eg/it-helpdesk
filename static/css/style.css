@@ -569,6 +569,17 @@ textarea.form-control { line-height: 1.6; }
 .badge.mk-part { background: #fef0c7; color: #b54708; }
 .badge.mk-install { background: #e8eefa; color: #1d4ed8; }
 .badge.mk-inspection { background: #e7f6ec; color: #067647; }
+/* ------------------------------------------------------ device movement */
+.badge.mv-transfer { background: #e8eefa; color: #1d4ed8; }
+.badge.mv-repair { background: #fef0c7; color: #b54708; }
+.badge.mv-returned { background: #e7f6ec; color: #067647; }
+.badge.mv-other { background: #eef1f6; color: #475467; }
+.maint-row.mv-top { grid-template-columns: .85fr 1fr 1.6fr; }
+.move-path { display: flex; align-items: center; gap: 6px; font-size: .84rem; }
+.move-from { color: #667085; }
+.move-arrow { color: #98a2b3; }
+.move-to { font-weight: 600; color: #16233b; }
 @media (max-width: 720px) {
   .maint-row { grid-template-columns: 1fr; }
+  .move-path { flex-wrap: wrap; }
 }
