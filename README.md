@@ -231,6 +231,19 @@ docker compose logs helpdesk | grep -A2 "Admin account"
   بياخد نسخة أمان من الوضع الحالي الأول، بيوقف الحاوية، بيرجع قاعدة البيانات ومجلد
   البيانات، وبيشغل الحاوية تاني.
 
+### نسخة خارج السيرفر (Google Drive)
+
+بعد النسخة المحلية، `scripts/upload-drive.sh` بياخد أحدث أرشيف ويرفعه على Google
+Drive في مجلد `it-helpdesk-backups`، وبيخلي آخر ١٤ نسخة على الدرايف برضه. لو
+الأرشيف موجود بالفعل مش بيترفع تاني، ولو rclone أو الريموت مش متظبط بيكتب في اللوج
+ويكمل من غير خطأ، فالنسخة المحلية عمرها ما تفشل بسبب الدرايف.
+
+- التثبيت: `sudo apt install -y rclone`
+- الربط مرة واحدة بحساب Google: `sudo rclone config create gdrive drive config_is_local=false`
+  (التفاصيل والخطوات الكاملة تحت في نسخة الـ README الإنجليزي، ومحتاجة متصفح على جهازك).
+- التجربة: `sudo bash scripts/upload-drive.sh`
+- المؤقت اليومي بيشغّل الرفع بعد النسخة في نفس المهمة، مش مؤقت تاني.
+
 ### الصور
 
 | تسجيل الدخول | التذاكر |
@@ -590,6 +603,32 @@ files. It changes nothing and needs no root - the safe check on a live server.
 keeps a safety archive of the current state first, stops the container, puts the
 database and data directory back, and starts the container again.
 
+### Off-server copy (Google Drive)
+
+`scripts/upload-drive.sh` takes the newest archive, uploads it to the
+`it-helpdesk-backups` folder on the rclone remote `gdrive`, and prunes the Drive
+folder to the newest 14 - the same retention as the local folder. An archive
+already on the Drive is not uploaded again, and if rclone or the remote is not
+configured the script logs that and exits 0, so a missing Drive setup never
+turns a good nightly backup into a failed job. It runs from the same systemd
+timer as the backup, as an `ExecStartPost`, so there is only one schedule.
+
+The remote is set up once, as root, because the timer runs as root:
+
+```bash
+sudo apt install -y rclone
+sudo rclone config create gdrive drive client_id=YOUR_ID client_secret=YOUR_SECRET \
+    scope=drive.file config_is_local=false config_token='{"access_token":...}'
+```
+
+`scope=drive.file` means rclone can only see the files it created itself - the
+backups - and never the rest of the Drive. The client id and the token come from
+a Google Cloud OAuth client of your own (rclone's shared one is being retired
+during 2026); the token is produced on a machine with a browser by
+`rclone authorize "drive" CLIENT_ID CLIENT_SECRET` and pasted in. Publish the
+OAuth app rather than leaving it in Testing, or Google expires the token after
+seven days.
+
 ### Report branding (logo and signature)
 
 The handover receipt, the device register and the disks report print a company
@@ -810,7 +849,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-311 tests: login and role checks, ticket creation and its SLA deadline, the
+318 tests: login and role checks, ticket creation and its SLA deadline, the
 comment → close flow, asset creation and assignment, list filters, the public
 request page (employee matching, unknown names, honeypot, per-address limit, the
 additive schema migration), the production scripts (empty database, admin
