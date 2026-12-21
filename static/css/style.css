@@ -569,6 +569,11 @@ textarea.form-control { line-height: 1.6; }
 .badge.mk-part { background: #fef0c7; color: #b54708; }
 .badge.mk-install { background: #e8eefa; color: #1d4ed8; }
 .badge.mk-inspection { background: #e7f6ec; color: #067647; }
+/* ---------------------------------------------------------- activity log */
+.badge.act-created { background: #e7f6ec; color: #067647; }
+.badge.act-edited { background: #e8eefa; color: #1d4ed8; }
+.badge.act-deleted { background: #fde8e6; color: #b32318; }
+
 /* ------------------------------------------------------ device movement */
 .badge.mv-transfer { background: #e8eefa; color: #1d4ed8; }
 .badge.mv-repair { background: #fef0c7; color: #b54708; }
