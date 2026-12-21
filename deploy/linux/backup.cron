@@ -1,12 +1,13 @@
-# Nightly backup of the helpdesk database. Keeps the newest 30 copies.
+# Nightly backup: use scripts/backup.sh, which archives the database and the
+# data directory (report logo, profile photos) into ./backups and keeps the
+# newest 14. Install the timer with one command:
 #
-# Bare-metal install:
-#   sudo crontab -u helpdesk -e      and paste the line below
+#   cd /opt/it-helpdesk && sudo bash scripts/install-backup-timer.sh
 #
-#   15 2 * * * cd /opt/it-helpdesk && .venv/bin/python backup_db.py >> /var/log/helpdesk-backup.log 2>&1
+# That writes a systemd service and timer for 02:30 daily (and catches up if the
+# VM was off). This file is kept for anyone who prefers cron to a timer:
 #
-# Docker install (the container already has the code and the /backups volume):
+#   30 2 * * * cd /opt/it-helpdesk && bash scripts/backup.sh >> backups/backup.log 2>&1
 #
-#   15 2 * * * cd /opt/it-helpdesk && docker compose exec -T helpdesk python backup_db.py >> /var/log/helpdesk-backup.log 2>&1
-#
-# Check that it ran:  tail -5 /var/log/helpdesk-backup.log
+# Check that it ran:  tail -5 /opt/it-helpdesk/backups/backup.log
+# Check an archive:   sudo bash scripts/restore.sh --verify <archive>
