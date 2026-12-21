@@ -161,6 +161,66 @@ MOVEMENT_REASONS = {
 }
 
 
+# What the activity log points at, and what it can say happened. The log answers
+# "who changed what" for an admin; it is written inside the same transaction as
+# the change, so a change can never land without its line.
+ACTIVITY_TYPES = {
+    "asset": "جهاز",
+    "employee": "موظف",
+    "ticket": "تذكرة",
+    "handover": "عهدة",
+    "maintenance": "صيانة",
+    "movement": "حركة",
+}
+
+ACTIVITY_ACTIONS = {
+    "created": "إضافة",
+    "edited": "تعديل",
+    "deleted": "حذف",
+}
+
+# Field names in the app's own words, for the "what changed" column. The log
+# names the fields that changed, never their before and after values.
+ACTIVITY_FIELD_LABELS = {
+    "asset_tag": "الكود",
+    "name": "الاسم",
+    "type": "النوع",
+    "serial": "السيريال",
+    "employee_id": "الحائز",
+    "location": "الموقع",
+    "status": "الحالة",
+    "purchase_date": "تاريخ الشراء",
+    "notes": "ملاحظات",
+    "delivered_at": "تاريخ التسليم",
+    "handover_state": "حالة التسليم",
+    "full_name": "الاسم",
+    "department": "القسم",
+    "email": "الإيميل",
+    "phone": "التليفون",
+    "employee_number": "رقم الموظف",
+    "job_title": "المسمى الوظيفي",
+    "branch": "الفرع",
+    "subject": "الموضوع",
+    "description": "الوصف",
+    "category": "التصنيف",
+    "priority": "الأولوية",
+    "technician_id": "الفني",
+    "cost": "التكلفة",
+    "part": "القطعة",
+    "performed_by": "مين عمل الشغل",
+    "performed_at": "التاريخ",
+    "kind": "نوع الشغل",
+    "ticket_id": "التذكرة",
+    "reason": "السبب",
+    "moved_at": "التاريخ",
+    "from_label": "من",
+    "to_label": "إلى",
+    "to_branch": "الفرع",
+    "to_employee_id": "الموظف",
+    "note": "ملاحظة",
+}
+
+
 # How many volumes and physical disks one report may carry. A PC with more than
 # this is not a PC.
 MAX_VOLUMES = 16
@@ -252,6 +312,46 @@ def admin_required(view):
 def clean_text(value):
     """Collapse whitespace: '  Ali   Khaled ' becomes 'Ali Khaled'."""
     return " ".join((value or "").split())
+
+
+def log_activity(conn, action, record_type, record_id, label, fields=None, user_name=None):
+    """Write one line in the activity log, inside the caller's transaction."""
+    if action not in ACTIVITY_ACTIONS or record_type not in ACTIVITY_TYPES:
+        return
+    user = getattr(g, "user", None)
+    if user_name is None:
+        user_name = user["full_name"] if user else "النظام"
+    names = [name for name in (fields or []) if name]
+    conn.execute(
+        """
+        INSERT INTO activity_log
+            (at, user_id, user_name, action, record_type, record_id, record_label, fields)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            now().isoformat(sep=" "),
+            user["id"] if user else None,
+            user_name,
+            action,
+            record_type,
+            record_id,
+            clean_text(label)[:160] or "—",
+            ("، ".join(names))[:300] or None,
+        ),
+    )
+
+
+def changed_fields(before, after):
+    """The field names that really changed, in the app's own words."""
+    names = []
+    for key, value in after.items():
+        if key not in before:
+            continue
+        old_value = before[key] if before[key] is not None else ""
+        new_value = value if value is not None else ""
+        if str(old_value) != str(new_value):
+            names.append(ACTIVITY_FIELD_LABELS.get(key, key))
+    return names
 
 
 def subject_from(description, limit=70):
@@ -1099,6 +1199,8 @@ def create_app():
             "HANDOVER_STATES": HANDOVER_STATES,
             "MAINTENANCE_KINDS": MAINTENANCE_KINDS,
             "MOVEMENT_REASONS": MOVEMENT_REASONS,
+            "ACTIVITY_TYPES": ACTIVITY_TYPES,
+            "ACTIVITY_ACTIONS": ACTIVITY_ACTIONS,
             "TODAY_ISO": now().date().isoformat(),
             "OPEN_STATUSES": OPEN_STATUSES,
         }
@@ -1232,6 +1334,10 @@ def create_app():
         # The reference is derived from the row id, e.g. HD-1041.
         ref = f"HD-{1000 + cur.lastrowid}"
         conn.execute("UPDATE tickets SET ref = ? WHERE id = ?", (ref, cur.lastrowid))
+        log_activity(
+            conn, "created", "ticket", cur.lastrowid,
+            f"{ref} · {subject_from(description)}", user_name="الطلب العام",
+        )
         conn.commit()
         remember_request(ip)
         app.logger.info("Public request %s created from %s", ref, ip)
@@ -1595,6 +1701,61 @@ def create_app():
         )
 
     # ------------------------------------------------------------- tickets
+    # -------------------------------------------------------- activity log
+    @app.route("/activity")
+    @admin_required
+    def activity():
+        """Who changed what, newest first. Read-only, admin only."""
+        conn = db.get_db()
+        date_from, error_from = parse_delivery_date(request.args.get("from"))
+        date_to, error_to = parse_delivery_date(request.args.get("to"))
+        person = (request.args.get("user") or "").strip()
+        type_ = (request.args.get("type") or "").strip()
+        if type_ not in ACTIVITY_TYPES:
+            type_ = ""
+
+        where, args = [], []
+        if date_from:
+            where.append("at >= ?")
+            args.append(date_from)
+        if date_to:
+            where.append("at <= ?")
+            args.append(date_to + " 23:59:59")
+        if person:
+            where.append("user_name = ?")
+            args.append(person)
+        if type_:
+            where.append("record_type = ?")
+            args.append(type_)
+        clause = ("WHERE " + " AND ".join(where)) if where else ""
+        rows = conn.execute(
+            f"SELECT * FROM activity_log {clause} ORDER BY at DESC, id DESC LIMIT 300",
+            args,
+        ).fetchall()
+        total = conn.execute(
+            f"SELECT COUNT(*) AS n FROM activity_log {clause}", args
+        ).fetchone()["n"]
+        people = [
+            row["user_name"]
+            for row in conn.execute(
+                "SELECT DISTINCT user_name FROM activity_log ORDER BY user_name"
+            ).fetchall()
+        ]
+        echo = {
+            "from": request.args.get("from") or "",
+            "to": request.args.get("to") or "",
+            "user": person,
+            "type": type_,
+        }
+        return render_template(
+            "activity.html",
+            rows=rows,
+            total=total,
+            people=people,
+            echo=echo,
+            filtered=bool(where),
+        )
+
     @app.route("/tickets")
     @login_required
     def tickets():
@@ -1732,6 +1893,7 @@ def create_app():
             # The reference is derived from the row id, e.g. HD-1041.
             ref = f"HD-{1000 + cur.lastrowid}"
             conn.execute("UPDATE tickets SET ref = ? WHERE id = ?", (ref, cur.lastrowid))
+            log_activity(conn, "created", "ticket", cur.lastrowid, f"{ref} · {subject}")
             conn.commit()
             flash(f"تم إنشاء التذكرة {ref}", "success")
             return redirect(url_for("ticket_detail", ticket_id=cur.lastrowid))
@@ -1803,6 +1965,15 @@ def create_app():
                 ticket_id,
             ),
         )
+        changed = changed_fields(
+            dict(ticket),
+            {"status": status, "priority": priority, "technician_id": technician_id},
+        )
+        if changed:
+            log_activity(
+                db.get_db(), "edited", "ticket", ticket_id,
+                f"{ticket['ref']} · {ticket['subject']}", changed,
+            )
         db.get_db().commit()
         flash("تم تحديث التذكرة", "success")
         return redirect(url_for("ticket_detail", ticket_id=ticket_id))
@@ -2080,6 +2251,10 @@ def create_app():
                 stamp,
             ),
         )
+        log_activity(
+            conn, "created", "maintenance", asset_id,
+            f"{asset['asset_tag']} · {MAINTENANCE_KINDS[values['kind']]}",
+        )
         conn.commit()
         flash("اتسجلت في سجل الصيانة", "success")
         return redirect(url_for("asset_detail", asset_id=asset_id) + "#maintenance")
@@ -2119,6 +2294,23 @@ def create_app():
                 entry_id,
             ),
         )
+        changed = changed_fields(
+            dict(entry),
+            {
+                "performed_at": values["performed_at"],
+                "kind": values["kind"],
+                "description": values["description"],
+                "part": values["part"],
+                "cost": values["cost"],
+                "performed_by": values["performed_by"],
+                "ticket_id": values["ticket_id"],
+            },
+        )
+        if changed:
+            log_activity(
+                conn, "edited", "maintenance", entry["asset_id"],
+                f"{asset['asset_tag']} · {MAINTENANCE_KINDS[values['kind']]}", changed,
+            )
         conn.commit()
         flash("اتعدلت في سجل الصيانة", "success")
         return redirect(url_for("asset_detail", asset_id=asset["id"]) + "#maintenance")
@@ -2132,6 +2324,13 @@ def create_app():
         ).fetchone()
         if entry is None:
             abort(404)
+        asset = conn.execute(
+            "SELECT asset_tag FROM assets WHERE id = ?", (entry["asset_id"],)
+        ).fetchone()
+        log_activity(
+            conn, "deleted", "maintenance", entry["asset_id"],
+            f"{asset['asset_tag'] if asset else entry['asset_id']} · {MAINTENANCE_KINDS.get(entry['kind'], entry['kind'])}",
+        )
         conn.execute("DELETE FROM asset_maintenance WHERE id = ?", (entry_id,))
         conn.commit()
         flash("اتمسحت من سجل الصيانة", "success")
@@ -2181,6 +2380,10 @@ def create_app():
             ),
         )
         apply_movement(conn, asset_id, values)
+        log_activity(
+            conn, "created", "movement", asset_id,
+            f"{asset['asset_tag']}: {values['from_label']} ← {values['to_label']}",
+        )
         conn.commit()
         flash("اتسجلت حركة الجهاز", "success")
         return redirect(url_for("asset_detail", asset_id=asset_id) + "#movements")
@@ -2229,6 +2432,21 @@ def create_app():
         # corrects the device too. Older lines are history and change nothing.
         if latest_movement_id(conn, asset["id"]) == entry_id:
             apply_movement(conn, asset["id"], values)
+        changed = changed_fields(
+            dict(entry),
+            {
+                "moved_at": values["moved_at"],
+                "reason": values["reason"],
+                "from_label": values["from_label"],
+                "to_label": values["to_label"],
+                "note": values["note"],
+            },
+        )
+        if changed:
+            log_activity(
+                conn, "edited", "movement", asset["id"],
+                f"{asset['asset_tag']}: {values['from_label']} ← {values['to_label']}", changed,
+            )
         conn.commit()
         flash("اتعدلت حركة الجهاز", "success")
         return redirect(url_for("asset_detail", asset_id=asset["id"]) + "#movements")
@@ -2242,6 +2460,13 @@ def create_app():
         ).fetchone()
         if entry is None:
             abort(404)
+        asset = conn.execute(
+            "SELECT asset_tag FROM assets WHERE id = ?", (entry["asset_id"],)
+        ).fetchone()
+        log_activity(
+            conn, "deleted", "movement", entry["asset_id"],
+            f"{asset['asset_tag'] if asset else entry['asset_id']}: {entry['from_label']} ← {entry['to_label']}",
+        )
         conn.execute("DELETE FROM asset_movements WHERE id = ?", (entry_id,))
         conn.commit()
         flash("اتمسحت حركة الجهاز", "success")
@@ -2295,6 +2520,19 @@ def create_app():
             """,
             (employee_id, delivered, state, now().isoformat(sep=" "), asset_id),
         )
+        changed = changed_fields(
+            dict(asset),
+            {
+                "employee_id": employee_id,
+                "delivered_at": delivered,
+                "handover_state": state if employee_id else "not_received",
+            },
+        )
+        if changed:
+            log_activity(
+                conn, "edited", "handover", asset_id,
+                f"{asset['asset_tag']} · {asset['name']}", changed,
+            )
         conn.commit()
         if employee is not None:
             flash(f"تم ربط الجهاز بـ {employee['full_name']}", "success")
@@ -2362,7 +2600,7 @@ def create_app():
 
             stamp = now().isoformat(sep=" ")
             try:
-                conn.execute(
+                cur = conn.execute(
                     """
                     INSERT INTO assets (asset_tag, name, type, serial, employee_id, location,
                                         status, purchase_date, notes, created_at, updated_at)
@@ -2381,6 +2619,9 @@ def create_app():
                         stamp,
                         stamp,
                     ),
+                )
+                log_activity(
+                    conn, "created", "asset", cur.lastrowid, f"{asset_tag} · {name}"
                 )
                 conn.commit()
             except Exception:
@@ -2449,6 +2690,27 @@ def create_app():
                     asset_id,
                 ),
             )
+            changed = changed_fields(
+                dict(asset),
+                {
+                    "asset_tag": form.get("asset_tag", asset["asset_tag"]).strip(),
+                    "name": name,
+                    "type": type_,
+                    "serial": form.get("serial", "").strip(),
+                    "employee_id": employee_id,
+                    "location": form.get("location", "").strip(),
+                    "status": status,
+                    "purchase_date": form.get("purchase_date", "").strip(),
+                    "notes": form.get("notes", "").strip(),
+                    "delivered_at": delivered,
+                    "handover_state": handover,
+                },
+            )
+            if changed:
+                log_activity(
+                    conn, "edited", "asset", asset_id,
+                    f"{asset['asset_tag']} · {asset['name']}", changed,
+                )
             conn.commit()
             flash("تم تحديث الجهاز", "success")
             return redirect(url_for("assets"))
@@ -2458,8 +2720,17 @@ def create_app():
     @app.route("/assets/<int:asset_id>/delete", methods=("POST",))
     @admin_required
     def asset_delete(asset_id):
-        db.get_db().execute("DELETE FROM assets WHERE id = ?", (asset_id,))
-        db.get_db().commit()
+        conn = db.get_db()
+        asset = conn.execute(
+            "SELECT asset_tag, name FROM assets WHERE id = ?", (asset_id,)
+        ).fetchone()
+        if asset is None:
+            abort(404)
+        log_activity(
+            conn, "deleted", "asset", asset_id, f"{asset['asset_tag']} · {asset['name']}"
+        )
+        conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
+        conn.commit()
         flash("تم حذف الجهاز", "success")
         return redirect(url_for("assets"))
 
@@ -2630,6 +2901,10 @@ def create_app():
         added, updated = employee_import.apply_import(
             conn, creates, updates, now().isoformat(sep=" ")
         )
+        log_activity(
+            conn, "created", "employee", None,
+            f"استيراد من ملف: {added} جديد و{updated} محدّث",
+        )
         conn.commit()
         drop_upload(token)
 
@@ -2708,6 +2983,9 @@ def create_app():
                     form.get("branch", "").strip() or None,
                 ),
             )
+            log_activity(
+                conn, "created", "employee", cur.lastrowid, f"{name} · {form.get('department', '').strip()}"
+            )
             conn.commit()
             flash(f"تم إضافة الموظف {name}", "success")
             return redirect(url_for("employee_detail", employee_id=cur.lastrowid))
@@ -2740,6 +3018,24 @@ def create_app():
                     employee_id,
                 ),
             )
+            changed = changed_fields(
+                dict(employee),
+                {
+                    "full_name": form.get("full_name", employee["full_name"]).strip(),
+                    "department": form.get("department", employee["department"]).strip(),
+                    "email": form.get("email", "").strip(),
+                    "phone": form.get("phone", "").strip(),
+                    "employee_number": form.get("employee_number", "").strip() or None,
+                    "job_title": form.get("job_title", "").strip() or None,
+                    "branch": form.get("branch", "").strip() or None,
+                },
+            )
+            if changed:
+                log_activity(
+                    conn, "edited", "employee", employee_id,
+                    f"{form.get('full_name', employee['full_name']).strip()} · {employee['department']}",
+                    changed,
+                )
             conn.commit()
             flash("تم تحديث بيانات الموظف", "success")
             return redirect(url_for("employee_detail", employee_id=employee_id))

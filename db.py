@@ -260,6 +260,22 @@ TABLE_MIGRATIONS = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_asset_movements_asset ON asset_movements(asset_id)",
+    """
+    CREATE TABLE IF NOT EXISTS activity_log (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        at          TEXT NOT NULL,
+        user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        user_name   TEXT NOT NULL,
+        action      TEXT NOT NULL,
+        record_type TEXT NOT NULL,
+        record_id   INTEGER,
+        record_label TEXT NOT NULL,
+        fields      TEXT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_activity_at ON activity_log(at)",
+    "CREATE INDEX IF NOT EXISTS idx_activity_user ON activity_log(user_name)",
+    "CREATE INDEX IF NOT EXISTS idx_activity_type ON activity_log(record_type)",
 )
 
 

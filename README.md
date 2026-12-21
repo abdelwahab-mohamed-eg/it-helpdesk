@@ -36,6 +36,8 @@ no external services. Arabic first below, [English section](#english) after it.
 - **حركة الأجهزة** — كل جهاز بيسجل رحلته: التاريخ، من فين وفين، ليه (نقل بين
   الفروع، إرسال للصيانة، رجع للفرع، أخرى)، ومين سجلها. الحركة بتحدّث مكان الجهاز
   وحائزه لوحده.
+- **سجل النشاط** — للأدمن: مين عدّل إيه وامتى، على الأجهزة والموظفين والتذاكر
+  والعهد والصيانة والحركة، بالحقول اللي اتغيرت. بيتفلتر بالتاريخ والشخص والنوع.
 - **الموظفون** — بيانات كل موظف والأجهزة والتذاكر بتاعته، واستيراد قايمة الموظفين
   كاملة من Excel أو CSV، بمعاينة قبل أي حفظ.
 - **بحث الموظف** — أي مكان تختار فيه موظف بقى خانة بحث بالاسم أو القسم، وتشتغل
@@ -168,6 +170,18 @@ docker compose logs helpdesk | grep -A2 "Admin account"
 - السجل بيوري الأحدث فوق، وكل سطر فيه السبب والتاريخ ومن ← إلى والملاحظة ومين سجلها.
 - **التعديل والحذف للأدمن بس.** تعديل آخر حركة بيصحح بيانات الجهاز كمان، والسطور
   القديمة بتتعدل في السجل بس.
+
+### سجل النشاط
+
+صفحة للأدمن بس، من القائمة الجانبية:
+
+- كل إضافة أو تعديل أو حذف على جهاز أو موظف أو تذكرة أو عهدة أو سطر صيانة أو حركة
+  بيتسجل لوحده: الوقت، مين عملها، العملية، نوع السجل، واسم السجل أو كوده، والحقول
+  اللي اتغيرت (أسماء الحقول بس، مش القيم القديمة والجديدة).
+- الفلترة بالتاريخ من/إلى، وبالشخص، وبالنوع.
+- السطر بيفضل موجود حتى لو السجل نفسه اتحذف، لأن الاسم محفوظ في السطر.
+- الصفحة للقراءة بس: مفيش تعديل ولا حذف منها.
+- التكلفة: سطر واحد بيتكتب مع نفس التغيير، مفيش أي حسابات على الصفحات العادية.
 
 ### الصور
 
@@ -462,6 +476,18 @@ Adding is open to anyone signed in; editing and deleting are admin-only. Only
 the newest entry describes where the device is now, so only that one moves the
 device again when it is corrected; older lines are history.
 
+### Activity log
+
+An admin-only, read-only page listing who changed what: devices, employees,
+tickets, handovers, maintenance entries and movements, with the action
+(created, edited, deleted), the record's name or code and the names of the
+fields that changed - never a before/after dump. It filters by date range,
+person and record type, and a line outlives the record it describes.
+
+Each change writes exactly one row in the same transaction as the change
+itself, so a change can never land without its line, and no normal page pays
+for the log beyond that single insert.
+
 ### Report branding (logo and signature)
 
 The handover receipt, the device register and the disks report print a company
@@ -682,7 +708,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-257 tests: login and role checks, ticket creation and its SLA deadline, the
+269 tests: login and role checks, ticket creation and its SLA deadline, the
 comment → close flow, asset creation and assignment, list filters, the public
 request page (employee matching, unknown names, honeypot, per-address limit, the
 additive schema migration), the production scripts (empty database, admin
