@@ -311,6 +311,156 @@
         <p class="empty">مفيش صيانة مسجلة للجهاز ده. أول ما تعمل فيه حاجة سجلها من الفورم فوق.</p>
       {% endif %}
     </section>
+
+    <section class="panel" id="movements">
+      <h2 class="section-title">
+        حركة الأجهزة
+        {% if movements %}<span class="count-pill">{{ movements|length }}</span>{% endif %}
+      </h2>
+
+      <datalist id="mv-locations">
+        {% for loc in locations %}<option value="{{ loc }}">{% endfor %}
+      </datalist>
+
+      {% if editing_move %}
+        <form class="maint-form" method="post" action="{{ url_for('movement_edit', entry_id=editing_move['id']) }}">
+          <div class="maint-row mv-top">
+            <div>
+              <label class="form-label" for="mv-date">التاريخ</label>
+              <input class="form-control" type="text" inputmode="numeric" id="mv-date" name="moved_at"
+                     value="{{ editing_move['moved_at'] }}" autocomplete="off">
+            </div>
+            <div>
+              <label class="form-label" for="mv-reason">السبب</label>
+              <select class="form-select" id="mv-reason" name="reason">
+                {% for key, label in MOVEMENT_REASONS.items() %}
+                  <option value="{{ key }}" {% if editing_move['reason'] == key %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="form-label" for="mv-from">من</label>
+              <input class="form-control" type="text" id="mv-from" name="from_label" maxlength="160"
+                     value="{{ editing_move['from_label'] }}">
+            </div>
+          </div>
+          <div class="maint-row">
+            <div>
+              <label class="form-label" for="mv-branch">إلى فرع</label>
+              <input class="form-control" type="text" id="mv-branch" name="to_branch" maxlength="120"
+                     list="mv-locations" value="{{ editing_move['to_branch'] or '' }}">
+            </div>
+            <div>
+              <label class="form-label" for="mv-employee">إلى موظف</label>
+              <select class="form-select" id="mv-employee" name="to_employee_id"
+                      data-picker data-placeholder="اكتب اسم الموظف…">
+                <option value="">سيب الحائز زي ما هو</option>
+                <option value="none" {% if not editing_move['to_employee_id'] %}selected{% endif %}>بدون حائز</option>
+                {% for e in employees %}
+                  <option value="{{ e['id'] }}" data-department="{{ e['department'] }}"
+                          {% if editing_move['to_employee_id'] == e['id'] %}selected{% endif %}>{{ e['full_name'] }} — {{ e['department'] }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="form-label" for="mv-note">ملاحظة (اختياري)</label>
+              <input class="form-control" type="text" id="mv-note" name="note" maxlength="300"
+                     value="{{ editing_move['note'] or '' }}">
+            </div>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">حفظ التعديل</button>
+            <a class="btn btn-light" href="{{ url_for('asset_detail', asset_id=asset['id']) }}#movements">إلغاء</a>
+          </div>
+        </form>
+      {% else %}
+        <form class="maint-form" method="post" action="{{ url_for('movement_add', asset_id=asset['id']) }}">
+          <div class="maint-row mv-top">
+            <div>
+              <label class="form-label" for="mv-date">التاريخ</label>
+              <input class="form-control" type="text" inputmode="numeric" id="mv-date" name="moved_at"
+                     value="{{ TODAY_ISO }}" autocomplete="off">
+            </div>
+            <div>
+              <label class="form-label" for="mv-reason">السبب</label>
+              <select class="form-select" id="mv-reason" name="reason">
+                {% for key, label in MOVEMENT_REASONS.items() %}
+                  <option value="{{ key }}">{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="form-label" for="mv-from">من</label>
+              <input class="form-control" type="text" id="mv-from" name="from_label" maxlength="160"
+                     value="{{ state_label }}">
+            </div>
+          </div>
+          <div class="maint-row">
+            <div>
+              <label class="form-label" for="mv-branch">إلى فرع</label>
+              <input class="form-control" type="text" id="mv-branch" name="to_branch" maxlength="120"
+                     list="mv-locations" placeholder="اسم الفرع">
+            </div>
+            <div>
+              <label class="form-label" for="mv-employee">إلى موظف</label>
+              <select class="form-select" id="mv-employee" name="to_employee_id"
+                      data-picker data-placeholder="اكتب اسم الموظف…">
+                <option value="">سيب الحائز زي ما هو</option>
+                <option value="none">بدون حائز</option>
+                {% for e in employees %}
+                  <option value="{{ e['id'] }}" data-department="{{ e['department'] }}">{{ e['full_name'] }} — {{ e['department'] }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="form-label" for="mv-note">ملاحظة (اختياري)</label>
+              <input class="form-control" type="text" id="mv-note" name="note" maxlength="300"
+                     placeholder="مثال: الجهاز راح فرع تاني مع أمين المخزن">
+            </div>
+          </div>
+          <small class="hint d-block mb-3">
+            الحركة بتحدّث مكان الجهاز وحائزه. لو اخترت موظف من غير ما تكتب فرع، بيتسجل على
+            فرع الموظف.
+          </small>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">سجّل الحركة</button>
+          </div>
+        </form>
+      {% endif %}
+
+      {% if movements %}
+        <ul class="maint-list">
+          {% for m in movements %}
+            <li class="maint-item">
+              <div class="maint-head">
+                <span class="badge mv-{{ m['reason'] }}">{{ MOVEMENT_REASONS[m['reason']] }}</span>
+                <bdi class="maint-date" dir="ltr">{{ m['moved_at'] }}</bdi>
+                <span class="move-path">
+                  <span class="move-from">{{ m['from_label'] }}</span>
+                  <span class="move-arrow">←</span>
+                  <span class="move-to">{{ m['to_label'] }}</span>
+                </span>
+                {% if g.user['role'] == 'admin' %}
+                  <span class="maint-actions">
+                    <a class="btn btn-sm btn-light" href="{{ url_for('asset_detail', asset_id=asset['id'], move=m['id']) }}#movements">تعديل</a>
+                    <form method="post" action="{{ url_for('movement_delete', entry_id=m['id']) }}"
+                          onsubmit="return confirm('تأكيد حذف الحركة من السجل؟');">
+                      <button class="btn btn-sm btn-outline-danger" type="submit">حذف</button>
+                    </form>
+                  </span>
+                {% endif %}
+              </div>
+              {% if m['note'] %}<p class="maint-desc">{{ m['note'] }}</p>{% endif %}
+              <div class="maint-meta">
+                {% if m['author_name'] %}<span>سجلها: {{ m['author_name'] }}</span>{% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="empty">لسه مفيش حركة مسجلة للجهاز ده.</p>
+      {% endif %}
+    </section>
   </div>
 
   <aside class="detail-side">
