@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}سجل النشاط{% endblock %}
+{% block heading %}سجل النشاط{% endblock %}
+{% block subheading %}
+  {{ total }} سطر{% if filtered %} مطابق للفلتر{% endif %} · الأحدث فوق
+{% endblock %}
+
+{% block content %}
+<form class="filter-bar" method="get">
+  <input class="form-control" type="text" inputmode="numeric" name="from" value="{{ echo['from'] }}"
+         placeholder="من تاريخ (20/12/2026)" autocomplete="off">
+  <input class="form-control" type="text" inputmode="numeric" name="to" value="{{ echo['to'] }}"
+         placeholder="إلى تاريخ (31/12/2026)" autocomplete="off">
+  <select class="form-select" name="user">
+    <option value="">كل المستخدمين</option>
+    {% for name in people %}
+      <option value="{{ name }}" {% if echo['user'] == name %}selected{% endif %}>{{ name }}</option>
+    {% endfor %}
+  </select>
+  <select class="form-select" name="type">
+    <option value="">كل الأنواع</option>
+    {% for key, label in ACTIVITY_TYPES.items() %}
+      <option value="{{ key }}" {% if echo['type'] == key %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn btn-dark" type="submit">تطبيق</button>
+  <a class="btn btn-link" href="{{ url_for('activity') }}">مسح</a>
+</form>
+
+{% if rows %}
+  <div class="panel flush">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th>الوقت</th>
+            <th>مين</th>
+            <th>العملية</th>
+            <th>النوع</th>
+            <th>السجل</th>
+            <th>الحقول اللي اتغيرت</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            <tr>
+              <td><bdi class="mono" dir="ltr">{{ row['at'][:16] }}</bdi></td>
+              <td>{{ row['user_name'] }}</td>
+              <td><span class="badge act-{{ row['action'] }}">{{ ACTIVITY_ACTIONS[row['action']] }}</span></td>
+              <td class="muted">{{ ACTIVITY_TYPES[row['record_type']] }}</td>
+              <td>{{ row['record_label'] }}</td>
+              <td class="muted">{{ row['fields'] or '—' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% if total > rows|length %}
+    <p class="hint mt-3">بيظهر آخر {{ rows|length }} سطر من {{ total }}. ضيّق الفلتر لو عايز تشوف أقدم.</p>
+  {% endif %}
+{% else %}
+  <p class="empty">
+    مفيش نشاط مسجل{% if filtered %} بالفلتر ده{% endif %} لسه. أي إضافة أو تعديل أو حذف بعد
+    كده هيتسجل هنا لوحده.
+  </p>
+{% endif %}
+{% endblock %}
