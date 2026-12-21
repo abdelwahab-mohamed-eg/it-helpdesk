@@ -38,6 +38,8 @@ no external services. Arabic first below, [English section](#english) after it.
   وحائزه لوحده.
 - **سجل النشاط** — للأدمن: مين عدّل إيه وامتى، على الأجهزة والموظفين والتذاكر
   والعهد والصيانة والحركة، بالحقول اللي اتغيرت. بيتفلتر بالتاريخ والشخص والنوع.
+- **بحث سريع** — خانة بحث في الهيدر في كل الصفحات: كود جهاز أو سيريال أو اسم
+  موظف أو رقم تذكرة، والنتايج بتيجي مجموعة بالنوع، وتتنقل بالكيبورد بس.
 - **الموظفون** — بيانات كل موظف والأجهزة والتذاكر بتاعته، واستيراد قايمة الموظفين
   كاملة من Excel أو CSV، بمعاينة قبل أي حفظ.
 - **بحث الموظف** — أي مكان تختار فيه موظف بقى خانة بحث بالاسم أو القسم، وتشتغل
@@ -182,6 +184,18 @@ docker compose logs helpdesk | grep -A2 "Admin account"
 - السطر بيفضل موجود حتى لو السجل نفسه اتحذف، لأن الاسم محفوظ في السطر.
 - الصفحة للقراءة بس: مفيش تعديل ولا حذف منها.
 - التكلفة: سطر واحد بيتكتب مع نفس التغيير، مفيش أي حسابات على الصفحات العادية.
+
+### البحث السريع
+
+في هيدر كل صفحة، خانة **بحث سريع**:
+
+- اكتب كود جهاز أو سيريال أو اسم جهاز، أو اسم موظف أو قسمه أو رقمه الوظيفي، أو رقم
+  تذكرة (HD-1041) أو جزء من موضوعها.
+- النتايج بتظهر تحت الخانة على طول، مجموعة: أجهزة، موظفون، تذاكر. دوس على أي نتيجة
+  تفتحها.
+- **بالكيبورد بس:** اكتب، وبعدين ↓ و↑ للتنقل، Enter للفتح، Esc للقفل.
+- البحث بيفهم العربي زي ما بتكتبه: «احمد» بتلاقي «أحمد»، و«صيانه» بتلاقي «صيانة».
+- مفيش إعادة تحميل للصفحة، والبحث مش بيبطّئ الصفحات: بيشتغل لما تكتب بس.
 
 ### الصور
 
@@ -488,6 +502,17 @@ Each change writes exactly one row in the same transaction as the change
 itself, so a change can never land without its line, and no normal page pays
 for the log beyond that single insert.
 
+### Quick search
+
+A single search box in the header of every page. It finds a device by its code,
+serial or name, an employee by name, department or staff number, and a ticket by
+its number or subject, and shows the matches grouped under those three headings.
+
+It runs as you type, a keystroke at a time: one capped query per table, served as
+JSON from `/api/search`, rendered under the box without reloading the page. The
+arrow keys, Enter and Esc drive it, so it works without a mouse, and Arabic
+matches the way people type it - «احمد» finds «أحمد», «صيانه» finds «صيانة».
+
 ### Report branding (logo and signature)
 
 The handover receipt, the device register and the disks report print a company
@@ -708,7 +733,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-269 tests: login and role checks, ticket creation and its SLA deadline, the
+277 tests: login and role checks, ticket creation and its SLA deadline, the
 comment → close flow, asset creation and assignment, list filters, the public
 request page (employee matching, unknown names, honeypot, per-address limit, the
 additive schema migration), the production scripts (empty database, admin

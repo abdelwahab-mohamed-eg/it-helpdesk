@@ -314,6 +314,28 @@ def clean_text(value):
     return " ".join((value or "").split())
 
 
+ARABIC_FOLDING = (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ٱ", "ا"), ("ى", "ي"), ("ة", "ه"))
+
+
+def normalise_arabic(text):
+    """Fold Arabic the way people type it: no diacritics, أ/إ/آ -> ا, ة -> ه."""
+    text = (text or "").lower()
+    for mark in ("\u064b", "\u064c", "\u064d", "\u064e", "\u064f", "\u0650",
+                 "\u0651", "\u0652", "\u0670", "\u0640"):
+        text = text.replace(mark, "")
+    for source, target in ARABIC_FOLDING:
+        text = text.replace(source, target)
+    return " ".join(text.split())
+
+
+def sql_normalise(column):
+    """The same folding, done by SQLite, so a search runs inside the query."""
+    expression = f"lower({column})"
+    for source, target in ARABIC_FOLDING:
+        expression = f"replace({expression}, '{source}', '{target}')"
+    return expression
+
+
 def log_activity(conn, action, record_type, record_id, label, fields=None, user_name=None):
     """Write one line in the activity log, inside the caller's transaction."""
     if action not in ACTIVITY_ACTIONS or record_type not in ACTIVITY_TYPES:
@@ -352,6 +374,132 @@ def changed_fields(before, after):
         if str(old_value) != str(new_value):
             names.append(ACTIVITY_FIELD_LABELS.get(key, key))
     return names
+
+
+def search_everything(conn, query, per_group=5):
+    """The quick search: devices, employees and tickets, grouped, in one pass.
+
+    Each group is one indexed query over its own table with a LIMIT, so a
+    keystroke never scans a whole table and never touches another one.
+    """
+    text = clean_text(query)
+    if len(text) < 1:
+        return []
+    # A typed % or _ is a character, not a wildcard: drop them, and a query made
+    # only of them is not a query at all.
+    typed = normalise_arabic(text).replace("%", "").replace("_", "").strip()
+    if not typed:
+        return []
+    needle = f"%{typed}%"
+
+    groups = []
+
+    devices = conn.execute(
+        f"""
+        SELECT id, asset_tag, name, type, serial, hostname, status FROM assets
+        WHERE {sql_normalise('asset_tag')} LIKE ?
+           OR {sql_normalise('name')} LIKE ?
+           OR {sql_normalise("COALESCE(serial, '')")} LIKE ?
+           OR {sql_normalise("COALESCE(hostname, '')")} LIKE ?
+        ORDER BY asset_tag
+        LIMIT ?
+        """,
+        (needle, needle, needle, needle, per_group),
+    ).fetchall()
+    if devices:
+        groups.append(
+            {
+                "type": "asset",
+                "label": ACTIVITY_TYPES["asset"],
+                "items": [
+                    {
+                        "id": row["id"],
+                        "title": f"{row['asset_tag']} · {row['name']}",
+                        "subtitle": " · ".join(
+                            part
+                            for part in (
+                                row["serial"] or "",
+                                ASSET_TYPES.get(row["type"], ""),
+                                ASSET_STATUSES.get(row["status"], ""),
+                            )
+                            if part
+                        ),
+                        "url": url_for("asset_detail", asset_id=row["id"]),
+                    }
+                    for row in devices
+                ],
+            }
+        )
+
+    employees = conn.execute(
+        f"""
+        SELECT id, full_name, department, branch, employee_number FROM employees
+        WHERE {sql_normalise('full_name')} LIKE ?
+           OR {sql_normalise('department')} LIKE ?
+           OR {sql_normalise("COALESCE(email, '')")} LIKE ?
+           OR {sql_normalise("COALESCE(employee_number, '')")} LIKE ?
+        ORDER BY full_name
+        LIMIT ?
+        """,
+        (needle, needle, needle, needle, per_group),
+    ).fetchall()
+    if employees:
+        groups.append(
+            {
+                "type": "employee",
+                "label": ACTIVITY_TYPES["employee"],
+                "items": [
+                    {
+                        "id": row["id"],
+                        "title": row["full_name"],
+                        "subtitle": " · ".join(
+                            part
+                            for part in (row["department"], row["branch"], row["employee_number"])
+                            if part
+                        ),
+                        "url": url_for("employee_detail", employee_id=row["id"]),
+                    }
+                    for row in employees
+                ],
+            }
+        )
+
+    tickets = conn.execute(
+        f"""
+        SELECT id, ref, subject, status, priority FROM tickets
+        WHERE {sql_normalise('ref')} LIKE ?
+           OR {sql_normalise('subject')} LIKE ?
+           OR {sql_normalise("COALESCE(reported_name, '')")} LIKE ?
+        ORDER BY id DESC
+        LIMIT ?
+        """,
+        (needle, needle, needle, per_group),
+    ).fetchall()
+    if tickets:
+        groups.append(
+            {
+                "type": "ticket",
+                "label": ACTIVITY_TYPES["ticket"],
+                "items": [
+                    {
+                        "id": row["id"],
+                        "title": f"{row['ref']} · {row['subject']}",
+                        "subtitle": " · ".join(
+                            part
+                            for part in (
+                                TICKET_STATUSES.get(row["status"], ""),
+                                PRIORITIES.get(row["priority"], ""),
+                            )
+                            if part
+                        ),
+                        "url": url_for("ticket_detail", ticket_id=row["id"]),
+                    }
+                    for row in tickets
+                ],
+            }
+        )
+
+    return groups
 
 
 def subject_from(description, limit=70):
@@ -1755,6 +1903,13 @@ def create_app():
             echo=echo,
             filtered=bool(where),
         )
+
+    @app.route("/api/search")
+    @login_required
+    def api_search():
+        """The header quick search. Returns grouped matches as JSON."""
+        query = request.args.get("q", "")
+        return jsonify(groups=search_everything(db.get_db(), query), query=clean_text(query))
 
     @app.route("/tickets")
     @login_required
