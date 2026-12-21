@@ -243,6 +243,23 @@ TABLE_MIGRATIONS = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_asset_maintenance_asset ON asset_maintenance(asset_id)",
+    """
+    CREATE TABLE IF NOT EXISTS asset_movements (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id       INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        moved_at       TEXT NOT NULL,
+        from_label     TEXT NOT NULL,
+        to_label       TEXT NOT NULL,
+        to_branch      TEXT,
+        to_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+        reason         TEXT NOT NULL,
+        note           TEXT,
+        created_by     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at     TEXT NOT NULL,
+        updated_at     TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_asset_movements_asset ON asset_movements(asset_id)",
 )
 
 

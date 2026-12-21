@@ -33,6 +33,9 @@ no external services. Arabic first below, [English section](#english) after it.
   استبدال قطعة، تركيب، فحص)، والوصف والقطعة والتكلفة بالجنيه ومين عمل الشغل، ولو
   فيه تذكرة مفتوحة للجهاز تقدر تربطها بالسطر. فوق السجل عدد السطور وإجمالي التكلفة،
   وفي هيدر الجهاز آخر تاريخ صيانة والإجمالي.
+- **حركة الأجهزة** — كل جهاز بيسجل رحلته: التاريخ، من فين وفين، ليه (نقل بين
+  الفروع، إرسال للصيانة، رجع للفرع، أخرى)، ومين سجلها. الحركة بتحدّث مكان الجهاز
+  وحائزه لوحده.
 - **الموظفون** — بيانات كل موظف والأجهزة والتذاكر بتاعته، واستيراد قايمة الموظفين
   كاملة من Excel أو CSV، بمعاينة قبل أي حفظ.
 - **بحث الموظف** — أي مكان تختار فيه موظف بقى خانة بحث بالاسم أو القسم، وتشتغل
@@ -153,6 +156,18 @@ docker compose logs helpdesk | grep -A2 "Admin account"
 - **الأرقام:** عدد السطور وإجمالي التكلفة فوق السجل، وآخر تاريخ صيانة والإجمالي في
   هيدر صفحة الجهاز.
 - السجل مش بيطلع في تقرير الأجهزة ولا في ملف الإكسل: مكانه صفحة الجهاز.
+
+### حركة الأجهزة
+
+تحت سجل الصيانة، قسم **حركة الأجهزة**:
+
+- **سجّل حركة:** التاريخ (النهاردة افتراضيًا)، السبب، «من» (بيتكتب لوحده من حالة
+  الجهاز الحالية وتقدر تعدله)، «إلى فرع» و«إلى موظف» وملاحظة اختيارية.
+- الحركة بتحدّث **مكان الجهاز وحائزه** في نفس اللحظة. لو اخترت موظف من غير فرع،
+  بيتسجل على فرع الموظف. ولو الجهاز راح ورشة أو مخزن، اختار «بدون حائز».
+- السجل بيوري الأحدث فوق، وكل سطر فيه السبب والتاريخ ومن ← إلى والملاحظة ومين سجلها.
+- **التعديل والحذف للأدمن بس.** تعديل آخر حركة بيصحح بيانات الجهاز كمان، والسطور
+  القديمة بتتعدل في السجل بس.
 
 ### الصور
 
@@ -431,6 +446,22 @@ Anyone signed in can add an entry; editing and deleting are admin-only, like the
 rest of the device record. The log deliberately does not appear in the device
 report or the workbook: the device page is its home.
 
+### Device movement
+
+Below the maintenance log sits **حركة الأجهزة**: where each device has been. An
+entry keeps the date, why it moved (branch transfer, sent for repair, returned,
+other), a snapshot of both ends ("from" and "to"), an optional note and who
+recorded it.
+
+Recording a movement moves the device: its branch and the person holding it are
+updated in the same step, so the asset record never drifts from the log. A move
+to an employee with no branch typed lands in that employee's branch, and
+"بدون حائز" takes the device off its holder for a trip to a workshop.
+
+Adding is open to anyone signed in; editing and deleting are admin-only. Only
+the newest entry describes where the device is now, so only that one moves the
+device again when it is corrected; older lines are history.
+
 ### Report branding (logo and signature)
 
 The handover receipt, the device register and the disks report print a company
@@ -651,7 +682,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-242 tests: login and role checks, ticket creation and its SLA deadline, the
+257 tests: login and role checks, ticket creation and its SLA deadline, the
 comment → close flow, asset creation and assignment, list filters, the public
 request page (employee matching, unknown names, honeypot, per-address limit, the
 additive schema migration), the production scripts (empty database, admin

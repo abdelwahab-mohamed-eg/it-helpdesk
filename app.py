@@ -150,6 +150,17 @@ MAINTENANCE_KINDS = {
 }
 
 
+# Why a device moved. The four cover what an IT desk records: a transfer
+# between branches, a trip to a repair shop, a device coming back, and anything
+# else worth a line.
+MOVEMENT_REASONS = {
+    "transfer": "نقل بين الفروع",
+    "repair": "إرسال للصيانة",
+    "returned": "رجع للفرع",
+    "other": "أخرى",
+}
+
+
 # How many volumes and physical disks one report may carry. A PC with more than
 # this is not a PC.
 MAX_VOLUMES = 16
@@ -430,6 +441,102 @@ def open_tickets_for(conn, asset):
         OPEN_STATUSES,
     ).fetchall()
     return [row for row in rows if (row["device_label"] or "").strip().lower() in keys]
+
+
+def asset_state_label(asset):
+    """Where the device is and who holds it, in one line: 'الفرع الأول · أحمد علي'."""
+    parts = []
+    if asset["location"]:
+        parts.append(str(asset["location"]).strip())
+    if asset["employee_id"]:
+        name = asset["employee_name"] if "employee_name" in asset.keys() else None
+        if not name:
+            name = asset["employee_id"]
+        parts.append(str(name).strip())
+    parts = [part for part in parts if part]
+    return " · ".join(parts) if parts else "—"
+
+
+def movement_values(conn, asset, form):
+    """Read and check one movement entry. Returns (values, error).
+
+    The entry keeps a snapshot of both ends ("من" and "إلى") so the log still
+    reads correctly years later, when the device has moved on again.
+    """
+    moved_at, error = parse_maintenance_date(form.get("moved_at"))
+    if error:
+        return None, error
+
+    reason = (form.get("reason") or "transfer").strip()
+    if reason not in MOVEMENT_REASONS:
+        return None, "سبب الحركة مش معروف"
+
+    current_label = asset_state_label(asset)
+    from_label = clean_text(form.get("from_label"))[:160] or current_label
+
+    # Where it goes: a branch (free text), a holder, or both. An empty holder
+    # choice keeps whoever holds it now, and "none" takes the device off them.
+    to_branch = clean_text(form.get("to_branch"))[:120]
+    holder_choice = (form.get("to_employee_id") or "").strip()
+    holder_id = asset["employee_id"]
+    holder_name = asset["employee_name"] if "employee_name" in asset.keys() else None
+    if holder_choice == "none":
+        holder_id, holder_name = None, None
+    elif holder_choice:
+        if not holder_choice.isdigit():
+            return None, "الموظف مش معروف"
+        row = conn.execute(
+            "SELECT id, full_name, branch FROM employees WHERE id = ?", (int(holder_choice),)
+        ).fetchone()
+        if row is None:
+            return None, "الموظف مش معروف"
+        holder_id, holder_name = row["id"], row["full_name"]
+        # A move to a person without a branch named lands in that person's branch.
+        if not to_branch and row["branch"]:
+            to_branch = row["branch"]
+
+    if not to_branch:
+        to_branch = asset["location"] or ""
+
+    parts = [part for part in (to_branch.strip(), (holder_name or "").strip()) if part]
+    to_label = " · ".join(parts) if parts else "—"
+
+    note = clean_text(form.get("note"))[:300] or None
+
+    if to_label == from_label and holder_id == asset["employee_id"] and not note:
+        return None, "مفيش تغيير في السطر ده: اختار فرع أو موظف تاني، أو اكتب ملاحظة"
+
+    return (
+        {
+            "moved_at": moved_at,
+            "reason": reason,
+            "from_label": from_label,
+            "to_label": to_label,
+            "to_branch": to_branch or None,
+            "to_employee_id": holder_id,
+            "note": note,
+        },
+        None,
+    )
+
+
+def apply_movement(conn, asset_id, values):
+    """Put the device where the entry says it went: its branch and its holder."""
+    conn.execute(
+        "UPDATE assets SET location = ?, employee_id = ?, updated_at = ? WHERE id = ?",
+        (values["to_branch"], values["to_employee_id"], now().isoformat(sep=" "), asset_id),
+    )
+
+
+def latest_movement_id(conn, asset_id):
+    """The newest entry in the movement log, or None. Editing that one moves the
+    device; editing an older line only rewrites the log."""
+    row = conn.execute(
+        """SELECT id FROM asset_movements WHERE asset_id = ?
+           ORDER BY moved_at DESC, id DESC LIMIT 1""",
+        (asset_id,),
+    ).fetchone()
+    return row["id"] if row else None
 
 
 def parse_volumes(raw):
@@ -991,6 +1098,7 @@ def create_app():
             "ASSET_STATUSES": ASSET_STATUSES,
             "HANDOVER_STATES": HANDOVER_STATES,
             "MAINTENANCE_KINDS": MAINTENANCE_KINDS,
+            "MOVEMENT_REASONS": MOVEMENT_REASONS,
             "TODAY_ISO": now().date().isoformat(),
             "OPEN_STATUSES": OPEN_STATUSES,
         }
@@ -1863,12 +1971,11 @@ def create_app():
         ).fetchone()
         if asset is None:
             abort(404)
-        # Only an admin can hand a device over, so only an admin needs the list.
-        employees = []
-        if g.user["role"] == "admin":
-            employees = conn.execute(
-                "SELECT id, full_name, department FROM employees ORDER BY full_name"
-            ).fetchall()
+        # The movement form names the person a device went to, so every signed-in
+        # user needs the list; only an admin sees the handover panel that uses it.
+        employees = conn.execute(
+            "SELECT id, full_name, department, branch FROM employees ORDER BY full_name"
+        ).fetchall()
         volumes = conn.execute(
             "SELECT * FROM asset_volumes WHERE asset_id = ? ORDER BY letter", (asset_id,)
         ).fetchall()
@@ -1889,12 +1996,36 @@ def create_app():
             """,
             (asset_id,),
         ).fetchall()
+        movements = conn.execute(
+            """
+            SELECT m.*, u.full_name AS author_name, e.full_name AS to_employee_name
+            FROM asset_movements m
+            LEFT JOIN users u     ON u.id = m.created_by
+            LEFT JOIN employees e ON e.id = m.to_employee_id
+            WHERE m.asset_id = ?
+            ORDER BY m.moved_at DESC, m.id DESC
+            """,
+            (asset_id,),
+        ).fetchall()
+        locations = [
+            row["location"]
+            for row in conn.execute(
+                "SELECT DISTINCT location FROM assets WHERE location IS NOT NULL AND location <> '' ORDER BY location"
+            ).fetchall()
+        ]
         edit_id = request.args.get("edit", type=int)
         editing = None
         if edit_id and g.user["role"] == "admin":
             editing = conn.execute(
                 "SELECT * FROM asset_maintenance WHERE id = ? AND asset_id = ?",
                 (edit_id, asset_id),
+            ).fetchone()
+        move_id = request.args.get("move", type=int)
+        editing_move = None
+        if move_id and g.user["role"] == "admin":
+            editing_move = conn.execute(
+                "SELECT * FROM asset_movements WHERE id = ? AND asset_id = ?",
+                (move_id, asset_id),
             ).fetchone()
         return render_template(
             "asset_detail.html",
@@ -1907,6 +2038,10 @@ def create_app():
             maintenance_summary=maintenance_summary(conn, asset_id),
             open_tickets=open_tickets_for(conn, asset),
             editing=editing,
+            movements=movements,
+            editing_move=editing_move,
+            locations=locations,
+            state_label=asset_state_label(asset),
         )
 
     # ---------------------------------------------------- maintenance log
@@ -2001,6 +2136,116 @@ def create_app():
         conn.commit()
         flash("اتمسحت من سجل الصيانة", "success")
         return redirect(url_for("asset_detail", asset_id=entry["asset_id"]) + "#maintenance")
+
+    # ------------------------------------------------------ movement log
+    @app.route("/assets/<int:asset_id>/movements", methods=("POST",))
+    @login_required
+    def movement_add(asset_id):
+        """Record where the device went, and move it there."""
+        conn = db.get_db()
+        asset = conn.execute(
+            """
+            SELECT a.*, e.full_name AS employee_name
+            FROM assets a LEFT JOIN employees e ON e.id = a.employee_id
+            WHERE a.id = ?
+            """,
+            (asset_id,),
+        ).fetchone()
+        if asset is None:
+            abort(404)
+        values, error = movement_values(conn, asset, request.form)
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("asset_detail", asset_id=asset_id) + "#movements")
+
+        stamp = now().isoformat(sep=" ")
+        conn.execute(
+            """
+            INSERT INTO asset_movements
+                (asset_id, moved_at, from_label, to_label, to_branch, to_employee_id,
+                 reason, note, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                asset_id,
+                values["moved_at"],
+                values["from_label"],
+                values["to_label"],
+                values["to_branch"],
+                values["to_employee_id"],
+                values["reason"],
+                values["note"],
+                g.user["id"],
+                stamp,
+                stamp,
+            ),
+        )
+        apply_movement(conn, asset_id, values)
+        conn.commit()
+        flash("اتسجلت حركة الجهاز", "success")
+        return redirect(url_for("asset_detail", asset_id=asset_id) + "#movements")
+
+    @app.route("/movements/<int:entry_id>/edit", methods=("POST",))
+    @admin_required
+    def movement_edit(entry_id):
+        conn = db.get_db()
+        entry = conn.execute(
+            "SELECT * FROM asset_movements WHERE id = ?", (entry_id,)
+        ).fetchone()
+        if entry is None:
+            abort(404)
+        asset = conn.execute(
+            """
+            SELECT a.*, e.full_name AS employee_name
+            FROM assets a LEFT JOIN employees e ON e.id = a.employee_id
+            WHERE a.id = ?
+            """,
+            (entry["asset_id"],),
+        ).fetchone()
+        values, error = movement_values(conn, asset, request.form)
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("asset_detail", asset_id=asset["id"]) + "#movements")
+        conn.execute(
+            """
+            UPDATE asset_movements
+               SET moved_at = ?, from_label = ?, to_label = ?, to_branch = ?,
+                   to_employee_id = ?, reason = ?, note = ?, updated_at = ?
+             WHERE id = ?
+            """,
+            (
+                values["moved_at"],
+                values["from_label"],
+                values["to_label"],
+                values["to_branch"],
+                values["to_employee_id"],
+                values["reason"],
+                values["note"],
+                now().isoformat(sep=" "),
+                entry_id,
+            ),
+        )
+        # The newest entry describes where the device is now, so correcting it
+        # corrects the device too. Older lines are history and change nothing.
+        if latest_movement_id(conn, asset["id"]) == entry_id:
+            apply_movement(conn, asset["id"], values)
+        conn.commit()
+        flash("اتعدلت حركة الجهاز", "success")
+        return redirect(url_for("asset_detail", asset_id=asset["id"]) + "#movements")
+
+    @app.route("/movements/<int:entry_id>/delete", methods=("POST",))
+    @admin_required
+    def movement_delete(entry_id):
+        conn = db.get_db()
+        entry = conn.execute(
+            "SELECT * FROM asset_movements WHERE id = ?", (entry_id,)
+        ).fetchone()
+        if entry is None:
+            abort(404)
+        conn.execute("DELETE FROM asset_movements WHERE id = ?", (entry_id,))
+        conn.commit()
+        flash("اتمسحت حركة الجهاز", "success")
+        return redirect(url_for("asset_detail", asset_id=entry["asset_id"]) + "#movements")
 
     @app.route("/assets/<int:asset_id>/assign", methods=("POST",))
     @admin_required
