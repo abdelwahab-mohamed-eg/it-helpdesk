@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ asset['asset_tag'] }}{% endblock %}
 {% block heading %}{{ asset['asset_tag'] }}{% if asset['name'] and asset['name'] != asset['asset_tag'] %} · {{ asset['name'] }}{% endif %}{% endblock %}
-{% block subheading %}{{ ASSET_TYPES[asset['type']] }}{% if asset['last_report_at'] %} · آخر تقرير من الجهاز {{ asset['last_report_at']|dt }}{% endif %}{% endblock %}
+{% block subheading %}{{ ASSET_TYPES[asset['type']] }}{% if maintenance_summary['last_at'] %} · آخر صيانة <bdi dir="ltr">{{ maintenance_summary['last_at'] }}</bdi>{% endif %}{% if maintenance_summary['entries'] %} · إجمالي الصيانة {{ maintenance_summary['total']|money }}{% endif %}{% if asset['last_report_at'] %} · آخر تقرير من الجهاز {{ asset['last_report_at']|dt }}{% endif %}{% endblock %}
 {% block actions %}
   <a class="btn btn-light" href="{{ url_for('assets') }}">رجوع للأجهزة</a>
   {% if asset['employee_id'] %}
@@ -157,6 +157,158 @@
           <span class="mono">IT-Asset-Report.bat</span> عليه تاني، وبعدها هتلاقي هنا كل
           هارد وسعته والأقسام اللي جواه.
         </p>
+      {% endif %}
+    </section>
+
+    <section class="panel" id="maintenance">
+      <h2 class="section-title">
+        سجل الصيانة
+        {% if maintenance_summary['entries'] %}<span class="count-pill">{{ maintenance_summary['entries'] }}</span>{% endif %}
+        {% if maintenance_summary['entries'] %}
+          <span class="maint-total">إجمالي {{ maintenance_summary['total']|money }}</span>
+        {% endif %}
+      </h2>
+
+      {% if editing %}
+        <form class="maint-form" method="post" action="{{ url_for('maintenance_edit', entry_id=editing['id']) }}">
+          <div class="maint-row">
+            <div>
+              <label class="form-label" for="m-date">التاريخ</label>
+              <input class="form-control" type="text" inputmode="numeric" id="m-date" name="performed_at"
+                     value="{{ editing['performed_at'] }}" autocomplete="off">
+            </div>
+            <div>
+              <label class="form-label" for="m-kind">نوع الشغل</label>
+              <select class="form-select" id="m-kind" name="kind">
+                {% for key, label in MAINTENANCE_KINDS.items() %}
+                  <option value="{{ key }}" {% if editing['kind'] == key %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="form-label" for="m-cost">التكلفة (ج.م)</label>
+              <input class="form-control" type="text" inputmode="decimal" id="m-cost" name="cost"
+                     value="{{ editing['cost'] if editing['cost'] is not none else '' }}" placeholder="0">
+            </div>
+          </div>
+          <label class="form-label" for="m-desc">عملت إيه؟</label>
+          <input class="form-control" type="text" id="m-desc" name="description" maxlength="400"
+                 value="{{ editing['description'] }}" required>
+          <div class="maint-row">
+            <div>
+              <label class="form-label" for="m-part">القطعة اللي اتغيرت (اختياري)</label>
+              <input class="form-control" type="text" id="m-part" name="part" maxlength="120"
+                     value="{{ editing['part'] or '' }}">
+            </div>
+            <div>
+              <label class="form-label" for="m-by">مين عمل الشغل</label>
+              <input class="form-control" type="text" id="m-by" name="performed_by" maxlength="120"
+                     value="{{ editing['performed_by'] or g.user['full_name'] }}">
+            </div>
+            {% if open_tickets %}
+              <div>
+                <label class="form-label" for="m-ticket">اربط بتذكرة مفتوحة</label>
+                <select class="form-select" id="m-ticket" name="ticket_id">
+                  <option value="">بدون</option>
+                  {% for t in open_tickets %}
+                    <option value="{{ t['id'] }}" {% if editing['ticket_id'] == t['id'] %}selected{% endif %}>
+                      {{ t['ref'] }} · {{ t['subject'] }}
+                    </option>
+                  {% endfor %}
+                </select>
+              </div>
+            {% endif %}
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">حفظ التعديل</button>
+            <a class="btn btn-light" href="{{ url_for('asset_detail', asset_id=asset['id']) }}#maintenance">إلغاء</a>
+          </div>
+        </form>
+      {% else %}
+        <form class="maint-form" method="post" action="{{ url_for('maintenance_add', asset_id=asset['id']) }}">
+          <div class="maint-row">
+            <div>
+              <label class="form-label" for="m-date">التاريخ</label>
+              <input class="form-control" type="text" inputmode="numeric" id="m-date" name="performed_at"
+                     value="{{ TODAY_ISO }}" autocomplete="off">
+            </div>
+            <div>
+              <label class="form-label" for="m-kind">نوع الشغل</label>
+              <select class="form-select" id="m-kind" name="kind">
+                {% for key, label in MAINTENANCE_KINDS.items() %}
+                  <option value="{{ key }}">{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="form-label" for="m-cost">التكلفة (ج.م)</label>
+              <input class="form-control" type="text" inputmode="decimal" id="m-cost" name="cost" placeholder="0">
+            </div>
+          </div>
+          <label class="form-label" for="m-desc">عملت إيه؟</label>
+          <input class="form-control" type="text" id="m-desc" name="description" maxlength="400"
+                 placeholder="مثال: غيّرت البطارية والجهاز رجع شغال" required>
+          <div class="maint-row">
+            <div>
+              <label class="form-label" for="m-part">القطعة اللي اتغيرت (اختياري)</label>
+              <input class="form-control" type="text" id="m-part" name="part" maxlength="120"
+                     placeholder="بطارية، شاحن، هارد…">
+            </div>
+            <div>
+              <label class="form-label" for="m-by">مين عمل الشغل</label>
+              <input class="form-control" type="text" id="m-by" name="performed_by" maxlength="120"
+                     value="{{ g.user['full_name'] }}">
+            </div>
+            {% if open_tickets %}
+              <div>
+                <label class="form-label" for="m-ticket">اربط بتذكرة مفتوحة</label>
+                <select class="form-select" id="m-ticket" name="ticket_id">
+                  <option value="">بدون</option>
+                  {% for t in open_tickets %}
+                    <option value="{{ t['id'] }}">{{ t['ref'] }} · {{ t['subject'] }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+            {% endif %}
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">أضف للصيانة</button>
+          </div>
+        </form>
+      {% endif %}
+
+      {% if maintenance %}
+        <ul class="maint-list">
+          {% for m in maintenance %}
+            <li class="maint-item">
+              <div class="maint-head">
+                <span class="badge mk-{{ m['kind'] }}">{{ MAINTENANCE_KINDS[m['kind']] }}</span>
+                <bdi class="maint-date" dir="ltr">{{ m['performed_at'] }}</bdi>
+                {% if m['ticket_ref'] %}
+                  <a class="maint-ticket" href="{{ url_for('ticket_detail', ticket_id=m['ticket_id']) }}">{{ m['ticket_ref'] }}</a>
+                {% endif %}
+                <span class="maint-cost">{{ m['cost']|money }}</span>
+                {% if g.user['role'] == 'admin' %}
+                  <span class="maint-actions">
+                    <a class="btn btn-sm btn-light" href="{{ url_for('asset_detail', asset_id=asset['id'], edit=m['id']) }}#maintenance">تعديل</a>
+                    <form method="post" action="{{ url_for('maintenance_delete', entry_id=m['id']) }}"
+                          onsubmit="return confirm('تأكيد حذف السطر من سجل الصيانة؟');">
+                      <button class="btn btn-sm btn-outline-danger" type="submit">حذف</button>
+                    </form>
+                  </span>
+                {% endif %}
+              </div>
+              <p class="maint-desc">{{ m['description'] }}</p>
+              <div class="maint-meta">
+                {% if m['part'] %}<span>القطعة: {{ m['part'] }}</span>{% endif %}
+                <span>{{ m['performed_by'] or '—' }}</span>
+                {% if m['author_name'] %}<span>سجلها: {{ m['author_name'] }}</span>{% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="empty">مفيش صيانة مسجلة للجهاز ده. أول ما تعمل فيه حاجة سجلها من الفورم فوق.</p>
       {% endif %}
     </section>
   </div>
