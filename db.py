@@ -187,6 +187,12 @@ COLUMN_MIGRATIONS = {
     "asset_disks": [
         ("media_type", "TEXT"),
     ],
+    "users": [
+        ("job_title", "TEXT"),
+        ("phone", "TEXT"),
+        ("photo", "TEXT"),
+        ("is_active", "INTEGER NOT NULL DEFAULT 1"),
+    ],
     "employees": [
         ("employee_number", "TEXT"),
         ("job_title", "TEXT"),

@@ -36,6 +36,10 @@ no external services. Arabic first below, [English section](#english) after it.
 - **حركة الأجهزة** — كل جهاز بيسجل رحلته: التاريخ، من فين وفين، ليه (نقل بين
   الفروع، إرسال للصيانة، رجع للفرع، أخرى)، ومين سجلها. الحركة بتحدّث مكان الجهاز
   وحائزه لوحده.
+- **الملف الشخصي** — الاسم والمسمى والتليفون والصورة وكلمة المرور لكل مستخدم،
+  والصورة بتظهر في القائمة وفي سجل النشاط وعلى التذاكر.
+- **المستخدمون** — للأدمن: إضافة فني، تعديل بياناته، تعيين كلمة مرور، وإيقاف حساب
+  من غير ما يتشال تاريخه.
 - **سجل النشاط** — للأدمن: مين عدّل إيه وامتى، على الأجهزة والموظفين والتذاكر
   والعهد والصيانة والحركة، بالحقول اللي اتغيرت. بيتفلتر بالتاريخ والشخص والنوع.
 - **بحث سريع** — خانة بحث في الهيدر في كل الصفحات: كود جهاز أو سيريال أو اسم
@@ -196,6 +200,22 @@ docker compose logs helpdesk | grep -A2 "Admin account"
 - **بالكيبورد بس:** اكتب، وبعدين ↓ و↑ للتنقل، Enter للفتح، Esc للقفل.
 - البحث بيفهم العربي زي ما بتكتبه: «احمد» بتلاقي «أحمد»، و«صيانه» بتلاقي «صيانة».
 - مفيش إعادة تحميل للصفحة، والبحث مش بيبطّئ الصفحات: بيشتغل لما تكتب بس.
+
+### الملف الشخصي والمستخدمون
+
+من بلوك الحساب تحت في القائمة الجانبية بتفتح **الملف الشخصي**:
+
+- **بياناتي:** الاسم، المسمى الوظيفي، والتليفون. الاسم والمسمى بيظهروا في القائمة
+  الجانبية (السطر الأول الاسم، والتاني المسمى أو الدور) وفي سجل النشاط.
+- **صورتي:** ارفع صورة PNG أو JPG أو GIF أو WebP لحد ٢ ميجابايت، أو شيلها. الصورة
+  بتتخزن على السيرفر جنب قاعدة البيانات، مش في الكود، وبتظهر في القائمة الجانبية
+  وفي سجل النشاط وجنب اسم الفني على التذكرة.
+- **كلمة المرور:** الحالية والجديدة وتأكيدها، ٨ حروف على الأقل، والقيم مش بتتسجل
+  في أي لوج.
+
+و**المستخدمون** (للأدمن): تضيف فني، تعدّل اسمه ومسماه وتليفونه ودوره، تعيّن له كلمة
+مرور، وتوقف حسابه. الحساب الموقوف مش بيدخل، لكن تذاكره وسطور سجل النشاط بتاعته
+بتفضل زي ما هي. مش ممكن توقف حسابك انت، ولا توقف أو تنزّل آخر مدير نظام.
 
 ### الصور
 
@@ -513,6 +533,28 @@ JSON from `/api/search`, rendered under the box without reloading the page. The
 arrow keys, Enter and Esc drive it, so it works without a mouse, and Arabic
 matches the way people type it - «احمد» finds «أحمد», «صيانه» finds «صيانة».
 
+### Profile and users
+
+The account block at the bottom of the sidebar opens the signed-in person's
+profile: name, job title and phone, a profile photo, and a password change. The
+sidebar shows the name on the first line and the job title (or the role) on the
+second, and the photo appears there, in the activity log and beside the
+technician's name on a ticket.
+
+A photo is checked by its bytes (PNG, JPG, GIF or WebP, up to 2 MB), stored in an
+`avatars` folder beside the database - never in the repository - and served only
+to signed-in users.
+
+Password changes ask for the current password, require at least eight
+characters, and log the field name only: no password ever reaches the activity
+log, a flash message or a log line.
+
+Admins get a users page: add a technician, edit their name, title, phone and
+role, set a password for someone locked out, and stop an account without
+deleting anything it owns. A stopped account cannot sign in and its open session
+is dropped, while its tickets and activity lines stay. The app refuses to stop
+or demote the last admin, and nobody can stop their own account.
+
 ### Report branding (logo and signature)
 
 The handover receipt, the device register and the disks report print a company
@@ -733,7 +775,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-277 tests: login and role checks, ticket creation and its SLA deadline, the
+301 tests: login and role checks, ticket creation and its SLA deadline, the
 comment → close flow, asset creation and assignment, list filters, the public
 request page (employee matching, unknown names, honeypot, per-address limit, the
 additive schema migration), the production scripts (empty database, admin

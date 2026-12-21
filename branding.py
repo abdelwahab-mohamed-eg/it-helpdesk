@@ -79,12 +79,13 @@ def mime_for_name(filename):
     }.get(filename.rsplit(".", 1)[-1].lower(), "application/octet-stream")
 
 
-def sniff_image(data):
+def sniff_image(data, max_bytes=None):
     """Return (mime, extension) for an image we accept, or (None, error text)."""
+    limit = MAX_BYTES if max_bytes is None else max_bytes
     if not data:
         return None, "الملف فاضي"
-    if len(data) > MAX_BYTES:
-        return None, "الملف أكبر من الحد المسموح (%d كيلوبايت)" % (MAX_BYTES // 1024)
+    if len(data) > limit:
+        return None, "الملف أكبر من الحد المسموح (%d كيلوبايت)" % (limit // 1024)
 
     if data.startswith(PNG_SIGNATURE):
         return ("image/png", "png"), None

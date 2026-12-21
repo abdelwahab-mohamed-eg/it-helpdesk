@@ -26,5 +26,7 @@ deploy/agent/*.local.bat
 *.db-shm
 *.xlsx
 
-# The report logo lives next to the database, never in the repository
+# The report logo and profile photos live next to the database, never in the
+# repository
 branding/
+avatars/

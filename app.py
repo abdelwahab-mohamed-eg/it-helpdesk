@@ -34,8 +34,9 @@ from flask import (
     session,
     url_for,
 )
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
+import avatars
 import branding
 import db
 import notify
@@ -164,7 +165,17 @@ MOVEMENT_REASONS = {
 # What the activity log points at, and what it can say happened. The log answers
 # "who changed what" for an admin; it is written inside the same transaction as
 # the change, so a change can never land without its line.
+ROLE_LABELS = {
+    "admin": "مدير النظام",
+    "technician": "فني دعم",
+}
+
+# The shortest password the app will store. Long enough to be worth hashing,
+# short enough that nobody writes it on a sticky note.
+MIN_PASSWORD_LENGTH = 8
+
 ACTIVITY_TYPES = {
+    "user": "مستخدم",
     "asset": "جهاز",
     "employee": "موظف",
     "ticket": "تذكرة",
@@ -218,6 +229,12 @@ ACTIVITY_FIELD_LABELS = {
     "to_branch": "الفرع",
     "to_employee_id": "الموظف",
     "note": "ملاحظة",
+    "job_title": "المسمى الوظيفي",
+    "username": "اسم المستخدم",
+    "role": "الدور",
+    "is_active": "الحساب شغال",
+    "photo": "الصورة",
+    "password_hash": "كلمة المرور",
 }
 
 
@@ -776,6 +793,13 @@ def apply_movement(conn, asset_id, values):
     )
 
 
+def active_admin_count(conn):
+    """How many admins can still sign in. The app must never lock itself out."""
+    return conn.execute(
+        "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND is_active = 1"
+    ).fetchone()["n"]
+
+
 def latest_movement_id(conn, asset_id):
     """The newest entry in the movement log, or None. Editing that one moves the
     device; editing an older line only rewrites the log."""
@@ -997,7 +1021,7 @@ def ticket_or_404(ticket_id):
         """
         SELECT t.*, COALESCE(e.full_name, t.reported_name) AS requester_name,
                e.department, e.email AS requester_email,
-               u.full_name AS technician_name
+               u.full_name AS technician_name, u.photo AS technician_photo
         FROM tickets t
         LEFT JOIN employees e ON e.id = t.requester_id
         LEFT JOIN users u     ON u.id = t.technician_id
@@ -1333,8 +1357,10 @@ def create_app():
             g.user = db.get_db().execute(
                 "SELECT * FROM users WHERE id = ?", (user_id,)
             ).fetchone()
-            if g.user is None:
+            if g.user is None or not g.user["is_active"]:
+                # A deactivated account keeps its history but loses its session.
                 session.clear()
+                g.user = None
 
     @app.context_processor
     def inject_globals():
@@ -1349,6 +1375,7 @@ def create_app():
             "MOVEMENT_REASONS": MOVEMENT_REASONS,
             "ACTIVITY_TYPES": ACTIVITY_TYPES,
             "ACTIVITY_ACTIONS": ACTIVITY_ACTIONS,
+            "ROLE_LABELS": ROLE_LABELS,
             "TODAY_ISO": now().date().isoformat(),
             "OPEN_STATUSES": OPEN_STATUSES,
         }
@@ -1371,6 +1398,8 @@ def create_app():
             ).fetchone()
             if row is None or not check_password_hash(row["password_hash"], password):
                 flash("اسم المستخدم أو كلمة المرور غير صحيحة", "danger")
+            elif not row["is_active"]:
+                flash("الحساب ده موقوف. كلم مدير النظام.", "danger")
             else:
                 session.clear()
                 session["user_id"] = row["id"]
@@ -1849,6 +1878,249 @@ def create_app():
         )
 
     # ------------------------------------------------------------- tickets
+    # ------------------------------------------------------------- profile
+    @app.route("/profile")
+    @login_required
+    def profile():
+        """The signed-in person's own page: who they are, and their password."""
+        return render_template("profile.html", user=g.user)
+
+    @app.route("/profile/details", methods=("POST",))
+    @login_required
+    def profile_details():
+        conn = db.get_db()
+        name = clean_text(request.form.get("full_name"))[:120]
+        job_title = clean_text(request.form.get("job_title"))[:120] or None
+        phone = clean_text(request.form.get("phone"))[:40] or None
+        if not name:
+            flash("الاسم مطلوب", "danger")
+            return redirect(url_for("profile"))
+        values = {"full_name": name, "job_title": job_title, "phone": phone}
+        changed = changed_fields(dict(g.user), values)
+        conn.execute(
+            "UPDATE users SET full_name = ?, job_title = ?, phone = ? WHERE id = ?",
+            (name, job_title, phone, g.user["id"]),
+        )
+        if changed:
+            log_activity(conn, "edited", "user", g.user["id"], name, changed)
+        conn.commit()
+        flash("اتحفظت بياناتك", "success")
+        return redirect(url_for("profile"))
+
+    @app.route("/profile/photo", methods=("POST",))
+    @login_required
+    def profile_photo():
+        conn = db.get_db()
+        upload = request.files.get("photo")
+        if upload is None or not upload.filename:
+            flash("اختار صورة الأول", "danger")
+            return redirect(url_for("profile"))
+        name, error = avatars.save(
+            app.config["DATABASE"], g.user["id"], upload.read(avatars.MAX_BYTES + 1)
+        )
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("profile"))
+        previous = g.user["photo"]
+        conn.execute("UPDATE users SET photo = ? WHERE id = ?", (name, g.user["id"]))
+        log_activity(conn, "edited", "user", g.user["id"], g.user["full_name"], ["الصورة"])
+        conn.commit()
+        avatars.delete(app.config["DATABASE"], previous)
+        flash("اتحدثت صورتك", "success")
+        return redirect(url_for("profile"))
+
+    @app.route("/profile/photo/delete", methods=("POST",))
+    @login_required
+    def profile_photo_delete():
+        conn = db.get_db()
+        previous = g.user["photo"]
+        if previous:
+            conn.execute("UPDATE users SET photo = NULL WHERE id = ?", (g.user["id"],))
+            log_activity(conn, "edited", "user", g.user["id"], g.user["full_name"], ["الصورة"])
+            conn.commit()
+            avatars.delete(app.config["DATABASE"], previous)
+            flash("اتشالت صورتك", "success")
+        return redirect(url_for("profile"))
+
+    @app.route("/profile/password", methods=("POST",))
+    @login_required
+    def profile_password():
+        """Change your own password. The values never reach the log or a flash."""
+        current = request.form.get("current_password", "")
+        new = request.form.get("new_password", "")
+        confirm = request.form.get("confirm_password", "")
+        if not check_password_hash(g.user["password_hash"], current):
+            flash("كلمة المرور الحالية غلط", "danger")
+        elif len(new) < MIN_PASSWORD_LENGTH:
+            flash(f"كلمة المرور الجديدة لازم تكون {MIN_PASSWORD_LENGTH} حروف على الأقل", "danger")
+        elif new != confirm:
+            flash("كلمة المرور الجديدة وتأكيدها مش زي بعض", "danger")
+        elif new == current:
+            flash("اختار كلمة مرور مختلفة عن الحالية", "danger")
+        else:
+            conn = db.get_db()
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (generate_password_hash(new), g.user["id"]),
+            )
+            log_activity(
+                conn, "edited", "user", g.user["id"], g.user["full_name"], ["كلمة المرور"]
+            )
+            conn.commit()
+            flash("اتغيرت كلمة المرور", "success")
+        return redirect(url_for("profile"))
+
+    @app.route("/avatars/<path:filename>")
+    @login_required
+    def avatar_file(filename):
+        """Serve a stored profile photo. Nothing here is public."""
+        path = avatars.path_for(app.config["DATABASE"], filename)
+        if path is None:
+            abort(404)
+        response = send_file(path, mimetype=avatars.mime_for(path), max_age=300)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    # --------------------------------------------------------- user admin
+    @app.route("/users")
+    @admin_required
+    def users():
+        conn = db.get_db()
+        rows = conn.execute(
+            """
+            SELECT u.*,
+                   (SELECT COUNT(*) FROM tickets t WHERE t.technician_id = u.id) AS ticket_count
+            FROM users u ORDER BY u.is_active DESC, u.full_name
+            """
+        ).fetchall()
+        return render_template("users.html", users=rows)
+
+    @app.route("/users/new", methods=("POST",))
+    @admin_required
+    def user_new():
+        conn = db.get_db()
+        username = (request.form.get("username") or "").strip()
+        name = clean_text(request.form.get("full_name"))[:120]
+        role = (request.form.get("role") or "technician").strip()
+        password = request.form.get("password", "")
+        job_title = clean_text(request.form.get("job_title"))[:120] or None
+        phone = clean_text(request.form.get("phone"))[:40] or None
+
+        if not username or not name:
+            flash("اسم المستخدم والاسم مطلوبين", "danger")
+        elif role not in ROLE_LABELS:
+            flash("الدور مش معروف", "danger")
+        elif len(password) < MIN_PASSWORD_LENGTH:
+            flash(f"كلمة المرور لازم تكون {MIN_PASSWORD_LENGTH} حروف على الأقل", "danger")
+        elif conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+            flash("اسم المستخدم ده مستخدم بالفعل", "danger")
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO users (username, full_name, password_hash, role, created_at,
+                                   job_title, phone, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                """,
+                (
+                    username,
+                    name,
+                    generate_password_hash(password),
+                    role,
+                    now().isoformat(sep=" "),
+                    job_title,
+                    phone,
+                ),
+            )
+            log_activity(conn, "created", "user", cur.lastrowid, f"{name} · {ROLE_LABELS[role]}")
+            conn.commit()
+            flash(f"تم إضافة المستخدم {name}", "success")
+        return redirect(url_for("users"))
+
+    @app.route("/users/<int:user_id>/edit", methods=("POST",))
+    @admin_required
+    def user_edit(user_id):
+        conn = db.get_db()
+        user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if user is None:
+            abort(404)
+        name = clean_text(request.form.get("full_name"))[:120]
+        role = (request.form.get("role") or user["role"]).strip()
+        job_title = clean_text(request.form.get("job_title"))[:120] or None
+        phone = clean_text(request.form.get("phone"))[:40] or None
+        if not name:
+            flash("الاسم مطلوب", "danger")
+            return redirect(url_for("users"))
+        if role not in ROLE_LABELS:
+            flash("الدور مش معروف", "danger")
+            return redirect(url_for("users"))
+        if user["role"] == "admin" and role != "admin" and active_admin_count(conn) <= 1:
+            flash("لازم يفضل مدير نظام واحد على الأقل", "danger")
+            return redirect(url_for("users"))
+        values = {"full_name": name, "role": role, "job_title": job_title, "phone": phone}
+        changed = changed_fields(dict(user), values)
+        conn.execute(
+            "UPDATE users SET full_name = ?, role = ?, job_title = ?, phone = ? WHERE id = ?",
+            (name, role, job_title, phone, user_id),
+        )
+        if changed:
+            log_activity(conn, "edited", "user", user_id, f"{user['full_name']} · {ROLE_LABELS.get(user['role'], '')}", changed)
+        conn.commit()
+        flash("اتحدثت بيانات المستخدم", "success")
+        return redirect(url_for("users"))
+
+    @app.route("/users/<int:user_id>/password", methods=("POST",))
+    @admin_required
+    def user_password(user_id):
+        """An admin sets a new password for someone who is locked out."""
+        conn = db.get_db()
+        user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if user is None:
+            abort(404)
+        password = request.form.get("password", "")
+        if len(password) < MIN_PASSWORD_LENGTH:
+            flash(f"كلمة المرور لازم تكون {MIN_PASSWORD_LENGTH} حروف على الأقل", "danger")
+        else:
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (generate_password_hash(password), user_id),
+            )
+            log_activity(
+                conn, "edited", "user", user_id, user["full_name"], ["كلمة المرور"]
+            )
+            conn.commit()
+            flash(f"اتغيرت كلمة مرور {user['full_name']}", "success")
+        return redirect(url_for("users"))
+
+    @app.route("/users/<int:user_id>/status", methods=("POST",))
+    @admin_required
+    def user_status(user_id):
+        """Stop someone signing in, without touching a single ticket they own."""
+        conn = db.get_db()
+        user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if user is None:
+            abort(404)
+        activate = (request.form.get("action") or "deactivate") == "activate"
+        if not activate:
+            if user_id == g.user["id"]:
+                flash("مش ممكن توقف حسابك انت", "danger")
+                return redirect(url_for("users"))
+            if user["role"] == "admin" and active_admin_count(conn) <= 1:
+                flash("لازم يفضل مدير نظام شغال واحد على الأقل", "danger")
+                return redirect(url_for("users"))
+        conn.execute(
+            "UPDATE users SET is_active = ? WHERE id = ?", (1 if activate else 0, user_id)
+        )
+        log_activity(
+            conn, "edited", "user", user_id, user["full_name"],
+            ["الحساب شغال"],
+        )
+        conn.commit()
+        flash(
+            f"{'اتفتح' if activate else 'اتوقف'} حساب {user['full_name']}",
+            "success",
+        )
+        return redirect(url_for("users"))
+
     # -------------------------------------------------------- activity log
     @app.route("/activity")
     @admin_required
@@ -1864,24 +2136,29 @@ def create_app():
 
         where, args = [], []
         if date_from:
-            where.append("at >= ?")
+            where.append("a.at >= ?")
             args.append(date_from)
         if date_to:
-            where.append("at <= ?")
+            where.append("a.at <= ?")
             args.append(date_to + " 23:59:59")
         if person:
-            where.append("user_name = ?")
+            where.append("a.user_name = ?")
             args.append(person)
         if type_:
-            where.append("record_type = ?")
+            where.append("a.record_type = ?")
             args.append(type_)
         clause = ("WHERE " + " AND ".join(where)) if where else ""
         rows = conn.execute(
-            f"SELECT * FROM activity_log {clause} ORDER BY at DESC, id DESC LIMIT 300",
+            f"""
+            SELECT a.*, u.photo AS user_photo
+            FROM activity_log a LEFT JOIN users u ON u.id = a.user_id
+            {clause}
+            ORDER BY a.at DESC, a.id DESC LIMIT 300
+            """,
             args,
         ).fetchall()
         total = conn.execute(
-            f"SELECT COUNT(*) AS n FROM activity_log {clause}", args
+            f"SELECT COUNT(*) AS n FROM activity_log a {clause}", args
         ).fetchone()["n"]
         people = [
             row["user_name"]
