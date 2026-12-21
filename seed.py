@@ -431,6 +431,11 @@ def seed(db_path, force=False):
             print(f"{db_path} already has data — run with --force to re-seed.")
             return
 
+    # Start from the same state every time. Without this the generator carries
+    # on from wherever the last call left it, so a second database in the same
+    # process would get a different set of names than the first.
+    random.seed(2026)
+
     db.init_db(db_path)
     conn = db.connect(db_path)
 

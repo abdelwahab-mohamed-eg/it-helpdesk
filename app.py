@@ -139,6 +139,17 @@ HANDOVER_STATES = {
 }
 
 
+# What a maintenance entry is. The four cover what an IT desk actually records
+# on a device: a repair, a part swapped out, software or hardware installed, and
+# a check-up that found nothing to fix.
+MAINTENANCE_KINDS = {
+    "repair": "إصلاح",
+    "part": "استبدال قطعة",
+    "install": "تركيب",
+    "inspection": "فحص",
+}
+
+
 # How many volumes and physical disks one report may carry. A PC with more than
 # this is not a PC.
 MAX_VOLUMES = 16
@@ -303,6 +314,122 @@ def fmt_size(gb):
     if value >= 10:
         return f"{value:.0f} GB"
     return f"{value:.1f} GB"
+
+
+def fmt_money(value):
+    """A cost in EGP: 1250 -> '1,250 ج.م', 1250.5 -> '1,250.50 ج.م', 0 -> '0 ج.م'."""
+    if value is None or value == "":
+        return "—"
+    try:
+        amount = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if amount == int(amount):
+        return f"{int(amount):,} ج.م"
+    return f"{amount:,.2f} ج.م"
+
+
+def parse_cost(value):
+    """A cost as a number, or (None, message). Empty means 'not recorded'."""
+    text = (value or "").strip().translate(DIGIT_TRANSLATION)
+    text = text.replace(",", "").replace("٫", ".").strip()
+    if not text:
+        return None, None
+    try:
+        amount = float(text)
+    except ValueError:
+        return None, "التكلفة لازم تكون رقم، مثال: 250"
+    if amount < 0:
+        return None, "التكلفة مش ممكن تكون بالسالب"
+    if amount > 10_000_000:
+        return None, "التكلفة كبيرة بشكل مش منطقي"
+    return round(amount, 2), None
+
+
+def parse_maintenance_date(value):
+    """A date for the maintenance log: empty means today."""
+    text = (value or "").strip()
+    if not text:
+        return now().date().isoformat(), None
+    parsed, error = parse_delivery_date(text)
+    if error:
+        return None, "التاريخ مش مفهوم. اكتبه كده: 2026-12-20 أو 20/12/2026"
+    return parsed, None
+
+
+def maintenance_values(conn, asset, form):
+    """Read and check one maintenance entry. Returns (values, error)."""
+    performed_at, error = parse_maintenance_date(form.get("performed_at"))
+    if error:
+        return None, error
+
+    kind = (form.get("kind") or "repair").strip()
+    if kind not in MAINTENANCE_KINDS:
+        return None, "نوع الشغل مش معروف"
+
+    description = clean_text(form.get("description"))[:400]
+    if not description:
+        return None, "اكتب عملت إيه في الجهاز"
+
+    cost, cost_error = parse_cost(form.get("cost"))
+    if cost_error:
+        return None, cost_error
+
+    performed_by = clean_text(form.get("performed_by"))[:120] or g.user["full_name"]
+
+    # Only a ticket that is open and names this device may be attached.
+    ticket_id = (form.get("ticket_id") or "").strip()
+    allowed = {str(row["id"]) for row in open_tickets_for(conn, asset)}
+    if ticket_id and ticket_id not in allowed:
+        ticket_id = ""
+
+    return (
+        {
+            "performed_at": performed_at,
+            "kind": kind,
+            "description": description,
+            "part": clean_text(form.get("part"))[:120] or None,
+            "cost": cost,
+            "performed_by": performed_by,
+            "ticket_id": int(ticket_id) if ticket_id else None,
+        },
+        None,
+    )
+
+
+def maintenance_summary(conn, asset_id):
+    """The two numbers the device header shows, plus the count."""
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS entries,
+               SUM(CASE WHEN cost IS NULL THEN 0 ELSE cost END) AS total,
+               MAX(performed_at) AS last_at
+        FROM asset_maintenance WHERE asset_id = ?
+        """,
+        (asset_id,),
+    ).fetchone()
+    return {
+        "entries": row["entries"] or 0,
+        "total": row["total"] or 0,
+        "last_at": row["last_at"],
+    }
+
+
+def open_tickets_for(conn, asset):
+    """Open tickets that name this device in their free-text device field."""
+    keys = {
+        (asset["asset_tag"] or "").strip().lower(),
+        (asset["hostname"] or "").strip().lower(),
+        (asset["name"] or "").strip().lower(),
+    }
+    keys.discard("")
+    placeholders = ",".join("?" for _ in OPEN_STATUSES)
+    rows = conn.execute(
+        f"""SELECT id, ref, subject, device_label FROM tickets
+            WHERE status IN ({placeholders}) ORDER BY id DESC""",
+        OPEN_STATUSES,
+    ).fetchall()
+    return [row for row in rows if (row["device_label"] or "").strip().lower() in keys]
 
 
 def parse_volumes(raw):
@@ -863,6 +990,7 @@ def create_app():
             "ASSET_TYPES": ASSET_TYPES,
             "ASSET_STATUSES": ASSET_STATUSES,
             "HANDOVER_STATES": HANDOVER_STATES,
+            "MAINTENANCE_KINDS": MAINTENANCE_KINDS,
             "TODAY_ISO": now().date().isoformat(),
             "OPEN_STATUSES": OPEN_STATUSES,
         }
@@ -870,6 +998,7 @@ def create_app():
     app.jinja_env.filters["dt"] = fmt_dt
     app.jinja_env.filters["dur"] = human_duration
     app.jinja_env.filters["size"] = fmt_size
+    app.jinja_env.filters["money"] = fmt_money
 
     # ---------------------------------------------------------------- auth
     @app.route("/login", methods=("GET", "POST"))
@@ -1749,6 +1878,24 @@ def create_app():
         disk_groups, disk_totals = group_disks(
             [dict(disk) for disk in disks], [dict(volume) for volume in volumes]
         )
+        maintenance = conn.execute(
+            """
+            SELECT m.*, t.ref AS ticket_ref, t.subject AS ticket_subject, u.full_name AS author_name
+            FROM asset_maintenance m
+            LEFT JOIN tickets t ON t.id = m.ticket_id
+            LEFT JOIN users u   ON u.id = m.created_by
+            WHERE m.asset_id = ?
+            ORDER BY m.performed_at DESC, m.id DESC
+            """,
+            (asset_id,),
+        ).fetchall()
+        edit_id = request.args.get("edit", type=int)
+        editing = None
+        if edit_id and g.user["role"] == "admin":
+            editing = conn.execute(
+                "SELECT * FROM asset_maintenance WHERE id = ? AND asset_id = ?",
+                (edit_id, asset_id),
+            ).fetchone()
         return render_template(
             "asset_detail.html",
             asset=asset,
@@ -1756,7 +1903,104 @@ def create_app():
             volumes=volumes,
             disk_groups=disk_groups,
             disk_totals=disk_totals,
+            maintenance=maintenance,
+            maintenance_summary=maintenance_summary(conn, asset_id),
+            open_tickets=open_tickets_for(conn, asset),
+            editing=editing,
         )
+
+    # ---------------------------------------------------- maintenance log
+    @app.route("/assets/<int:asset_id>/maintenance", methods=("POST",))
+    @login_required
+    def maintenance_add(asset_id):
+        """Record a repair on this device. Anyone signed in can add one."""
+        conn = db.get_db()
+        asset = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+        if asset is None:
+            abort(404)
+        values, error = maintenance_values(conn, asset, request.form)
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("asset_detail", asset_id=asset_id) + "#maintenance")
+
+        stamp = now().isoformat(sep=" ")
+        conn.execute(
+            """
+            INSERT INTO asset_maintenance
+                (asset_id, performed_at, kind, description, part, cost, performed_by,
+                 ticket_id, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                asset_id,
+                values["performed_at"],
+                values["kind"],
+                values["description"],
+                values["part"],
+                values["cost"],
+                values["performed_by"],
+                values["ticket_id"],
+                g.user["id"],
+                stamp,
+                stamp,
+            ),
+        )
+        conn.commit()
+        flash("اتسجلت في سجل الصيانة", "success")
+        return redirect(url_for("asset_detail", asset_id=asset_id) + "#maintenance")
+
+    @app.route("/maintenance/<int:entry_id>/edit", methods=("POST",))
+    @admin_required
+    def maintenance_edit(entry_id):
+        conn = db.get_db()
+        entry = conn.execute(
+            "SELECT * FROM asset_maintenance WHERE id = ?", (entry_id,)
+        ).fetchone()
+        if entry is None:
+            abort(404)
+        asset = conn.execute(
+            "SELECT * FROM assets WHERE id = ?", (entry["asset_id"],)
+        ).fetchone()
+        values, error = maintenance_values(conn, asset, request.form)
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("asset_detail", asset_id=asset["id"]) + "#maintenance")
+        conn.execute(
+            """
+            UPDATE asset_maintenance
+               SET performed_at = ?, kind = ?, description = ?, part = ?, cost = ?,
+                   performed_by = ?, ticket_id = ?, updated_at = ?
+             WHERE id = ?
+            """,
+            (
+                values["performed_at"],
+                values["kind"],
+                values["description"],
+                values["part"],
+                values["cost"],
+                values["performed_by"],
+                values["ticket_id"],
+                now().isoformat(sep=" "),
+                entry_id,
+            ),
+        )
+        conn.commit()
+        flash("اتعدلت في سجل الصيانة", "success")
+        return redirect(url_for("asset_detail", asset_id=asset["id"]) + "#maintenance")
+
+    @app.route("/maintenance/<int:entry_id>/delete", methods=("POST",))
+    @admin_required
+    def maintenance_delete(entry_id):
+        conn = db.get_db()
+        entry = conn.execute(
+            "SELECT * FROM asset_maintenance WHERE id = ?", (entry_id,)
+        ).fetchone()
+        if entry is None:
+            abort(404)
+        conn.execute("DELETE FROM asset_maintenance WHERE id = ?", (entry_id,))
+        conn.commit()
+        flash("اتمسحت من سجل الصيانة", "success")
+        return redirect(url_for("asset_detail", asset_id=entry["asset_id"]) + "#maintenance")
 
     @app.route("/assets/<int:asset_id>/assign", methods=("POST",))
     @admin_required

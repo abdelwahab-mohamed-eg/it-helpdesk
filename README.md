@@ -29,6 +29,10 @@ no external services. Arabic first below, [English section](#english) after it.
   الإجمالية والمتاح، وصف لكل هارد بالجهاز والموظف والموديل والأقسام اللي جواه.
 - **تصدير السجل** — زرار Excel بكل الحقول (وفيه صفحة لكل الهاردات)، وزرار تاني
   يفتح نفس السجل تقرير A4 للطباعة أو الحفظ PDF، والاتنين بيحترموا الفلاتر.
+- **سجل الصيانة** — لكل جهاز سجل بكل اللي اتعمل فيه: التاريخ ونوع الشغل (إصلاح،
+  استبدال قطعة، تركيب، فحص)، والوصف والقطعة والتكلفة بالجنيه ومين عمل الشغل، ولو
+  فيه تذكرة مفتوحة للجهاز تقدر تربطها بالسطر. فوق السجل عدد السطور وإجمالي التكلفة،
+  وفي هيدر الجهاز آخر تاريخ صيانة والإجمالي.
 - **الموظفون** — بيانات كل موظف والأجهزة والتذاكر بتاعته، واستيراد قايمة الموظفين
   كاملة من Excel أو CSV، بمعاينة قبل أي حفظ.
 - **بحث الموظف** — أي مكان تختار فيه موظف بقى خانة بحث بالاسم أو القسم، وتشتغل
@@ -135,6 +139,20 @@ docker compose logs helpdesk | grep -A2 "Admin account"
 
 السيرفر لازم يقدر يخرج على `api.telegram.org` بورت 443 عشان التنبيه يشتغل؛
 باقي النظام مش محتاج إنترنت.
+
+### سجل الصيانة
+
+من صفحة الجهاز، قسم **سجل الصيانة**:
+
+- **أضف سطر:** التاريخ (النهاردة افتراضيًا)، نوع الشغل، عملت إيه، القطعة اللي اتغيرت
+  (اختياري)، التكلفة بالجنيه (اختياري، والصفر مقبول)، ومين عمل الشغل (اسمك افتراضيًا).
+  لو فيه تذكرة مفتوحة للجهاز هتلاقيها في القائمة تربطها بالسطر.
+- **السجل:** الأحدث فوق، وكل سطر فيه النوع والتاريخ والتكلفة والقطعة ومين عمل الشغل،
+  ولو مربوط بتذكرة بيبقى رقمها لينك.
+- **التعديل والحذف للأدمن بس**، زي باقي بيانات الجهاز.
+- **الأرقام:** عدد السطور وإجمالي التكلفة فوق السجل، وآخر تاريخ صيانة والإجمالي في
+  هيدر صفحة الجهاز.
+- السجل مش بيطلع في تقرير الأجهزة ولا في ملف الإكسل: مكانه صفحة الجهاز.
 
 ### الصور
 
@@ -396,6 +414,23 @@ so the request page never waits. The token lives in the database on the server
 and is never printed back into a page. The rest of the app needs no internet;
 only this alert does.
 
+### Maintenance log
+
+Every device page carries a **سجل الصيانة** section: a repair log with the date,
+the kind of work (إصلاح / استبدال قطعة / تركيب / فحص), what was done, the part
+that was replaced, the cost in EGP (optional, and zero is a real number) and who
+did the work - your own name by default, so a technician can log a repair in
+under a minute from a phone.
+
+The newest entry sits on top, the section header shows how many entries there
+are and what they cost in total, and the page header carries the last
+maintenance date and the running total. If a ticket is open for that device it
+can be attached to the entry and becomes a link.
+
+Anyone signed in can add an entry; editing and deleting are admin-only, like the
+rest of the device record. The log deliberately does not appear in the device
+report or the workbook: the device page is its home.
+
 ### Report branding (logo and signature)
 
 The handover receipt, the device register and the disks report print a company
@@ -616,7 +651,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-229 tests: login and role checks, ticket creation and its SLA deadline, the
+242 tests: login and role checks, ticket creation and its SLA deadline, the
 comment → close flow, asset creation and assignment, list filters, the public
 request page (employee matching, unknown names, honeypot, per-address limit, the
 additive schema migration), the production scripts (empty database, admin
