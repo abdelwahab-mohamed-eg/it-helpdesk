@@ -217,6 +217,20 @@ docker compose logs helpdesk | grep -A2 "Admin account"
 مرور، وتوقف حسابه. الحساب الموقوف مش بيدخل، لكن تذاكره وسطور سجل النشاط بتاعته
 بتفضل زي ما هي. مش ممكن توقف حسابك انت، ولا توقف أو تنزّل آخر مدير نظام.
 
+### النسخ الاحتياطي والاسترجاع
+
+- **نسخة كل يوم الساعة ٢:٣٠ صباحًا** بمؤقت systemd، وبتلحق نفسها لو الجهاز كان
+  مقفول. اللي بيتعمل: نسخة متسقة من قاعدة البيانات + مجلد البيانات (لوجو التقارير
+  وصور المستخدمين) في أرشيف واحد بتاريخ في `backups/`، وبيتحفظ آخر ١٤ أرشيف.
+- **الأرشيف بيتكتب باسم مؤقت الأول** ويتغيّر اسمه بعد ما يتأكد إنه سليم، فمستحيل
+  يفضل أرشيف ناقص. كل حاجة بتتسجل في `backups/backup.log`، وأي فشل بيرجع بكود خطأ.
+- **فحص نسخة من غير أي خطر:** `bash scripts/restore.sh --verify <archive>` بيفك
+  الأرشيف في مجلد مؤقت، ويتأكد إن قاعدة البيانات سليمة (`integrity_check`) ويكتب
+  عدد السطور في كل جدول، وما بيلمسش البيانات الحية.
+- **الاسترجاع الحقيقي:** `sudo bash scripts/restore.sh <archive>` بيسأل للتأكيد،
+  بياخد نسخة أمان من الوضع الحالي الأول، بيوقف الحاوية، بيرجع قاعدة البيانات ومجلد
+  البيانات، وبيشغل الحاوية تاني.
+
 ### الصور
 
 | تسجيل الدخول | التذاكر |
@@ -555,6 +569,27 @@ deleting anything it owns. A stopped account cannot sign in and its open session
 is dropped, while its tickets and activity lines stay. The app refuses to stop
 or demote the last admin, and nobody can stop their own account.
 
+### Backup and restore
+
+`scripts/backup.sh` writes one timestamped archive into `backups/` holding a
+consistent snapshot of the database (taken with SQLite's backup API, not a raw
+file copy) and the data directory - the report logo and profile photos - and
+keeps the newest 14. The archive is written under a temporary name and renamed
+only after it is complete and readable, so an interrupted run never leaves a
+half-written file behind. Every run appends to `backups/backup.log`, and a
+failure exits non-zero with the reason in the log.
+
+`scripts/install-backup-timer.sh` installs a systemd service and timer for 02:30
+daily (`Persistent=true`, so a VM that was off catches up), enables it, and
+prints the schedule. Running it again rewrites the same two files.
+
+`scripts/restore.sh --verify <archive>` extracts the archive into a throwaway
+folder and proves it: SQLite's integrity check, the table row counts, the data
+files. It changes nothing and needs no root - the safe check on a live server.
+`sudo scripts/restore.sh <archive>` is the real thing: it asks for confirmation,
+keeps a safety archive of the current state first, stops the container, puts the
+database and data directory back, and starts the container again.
+
 ### Report branding (logo and signature)
 
 The handover receipt, the device register and the disks report print a company
@@ -775,7 +810,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-301 tests: login and role checks, ticket creation and its SLA deadline, the
+311 tests: login and role checks, ticket creation and its SLA deadline, the
 comment → close flow, asset creation and assignment, list filters, the public
 request page (employee matching, unknown names, honeypot, per-address limit, the
 additive schema migration), the production scripts (empty database, admin
