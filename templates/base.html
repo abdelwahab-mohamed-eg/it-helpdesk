@@ -76,6 +76,13 @@
         <h1>{% block heading %}{% endblock %}</h1>
         <p class="sub">{% block subheading %}{% endblock %}</p>
       </div>
+      <div class="quick-search" id="quick-search">
+        <input class="form-control" type="search" id="quick-search-input" name="q"
+               placeholder="بحث سريع: كود جهاز، سيريال، موظف، رقم تذكرة…"
+               autocomplete="off" role="combobox" aria-expanded="false"
+               aria-controls="quick-search-results" aria-autocomplete="list">
+        <div class="quick-search-results" id="quick-search-results" role="listbox" hidden></div>
+      </div>
       <div class="topbar-actions">{% block actions %}{% endblock %}</div>
     </header>
 
@@ -97,5 +104,6 @@
 {% endif %}
 <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/employee-picker.js') }}"></script>
+<script src="{{ url_for('static', filename='js/quick-search.js') }}"></script>
 </body>
 </html>
