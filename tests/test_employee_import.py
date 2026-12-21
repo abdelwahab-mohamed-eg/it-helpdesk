@@ -86,8 +86,8 @@ def token_from(page):
 
 ROWS = [
     ["أحمد محمد علي", "تقنية المعلومات", "فني دعم", "ahmed@corp.com", "٠١٠١٢٣٤٥٦٧٨", "EMP-001", "الفرع الرئيسي"],
-    ["سارة حسن", "الموارد البشرية", "", "sara@corp.com", "01098765432", "EMP-002", "القاهرة"],
-    ["محمد كامل", "المالية", "", "", "", "", ""],
+    ["سارة حسن محمود", "الموارد البشرية", "", "sara@corp.com", "01098765432", "EMP-002", "القاهرة"],
+    ["زينب عبد الحميد", "المالية", "", "", "", "", ""],
 ]
 
 
@@ -98,8 +98,8 @@ def test_an_excel_file_with_arabic_headers_is_read():
     assert not errors
     assert [record["full_name"] for record in records] == [
         "أحمد محمد علي",
-        "سارة حسن",
-        "محمد كامل",
+        "سارة حسن محمود",
+        "زينب عبد الحميد",
     ]
     assert records[0]["department"] == "تقنية المعلومات"
     assert records[0]["job_title"] == "فني دعم"
@@ -395,7 +395,7 @@ def test_confirming_creates_everyone_and_reports_the_numbers(admin, app):
     try:
         rows = conn.execute(
             "SELECT * FROM employees WHERE employee_number IN ('EMP-001', 'EMP-002')"
-            " OR full_name = 'محمد كامل'"
+            " OR full_name = 'زينب عبد الحميد'"
         ).fetchall()
     finally:
         conn.close()
