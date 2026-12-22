@@ -175,7 +175,7 @@ def test_the_logo_and_the_name_reach_every_printable_report(admin, app):
     register = admin.get("/assets/export/print").get_data(as_text=True)
     assert "branding/logo" in register
     assert "أعدّه: م. محمد أحمد" in register
-    assert "#1f3a5f" in register  # the navy rule under the header
+    assert "#0d1526" in register  # the navy band that carries the header
 
     disks = admin.get("/disks/print").get_data(as_text=True)
     assert "branding/logo" in disks
