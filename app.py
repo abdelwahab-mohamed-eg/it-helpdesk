@@ -1276,6 +1276,30 @@ def device_disk_totals(disks, volumes):
     return totals
 
 
+def device_capacity(summary, asset):
+    """A machine's whole capacity in GB, and where the figure came from.
+
+    The report prints this under "إجمالي الهاردات", so it has to be the machine
+    and not one partition: the sum of its physical disks when the agent reported
+    them, else what its volumes add up to, else the C: figure an older agent
+    sent, marked as such so nobody reads it as the full capacity.
+    """
+    if summary:
+        capacity = summary.get("capacity")
+        if capacity:
+            return capacity, "disks"
+        partitions = summary.get("partitions")
+        if partitions:
+            return partitions, "partitions"
+    try:
+        value = float(asset["disk_gb"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        value = None
+    if value:
+        return value, "system_drive"
+    return None, None
+
+
 def storage_rows(devices, disks, volumes):
     """Every disk and its partitions as one flat list, device by device.
 
@@ -2648,9 +2672,17 @@ def create_app():
         conn = db.get_db()
         _, _, echo = asset_filters(request.args)
         devices, disks, volumes = asset_export_rows(conn, echo)
+        disk_totals = device_disk_totals(disks, volumes)
+        printable = [export_device(row) for row in devices]
+        for device in printable:
+            device["disk_capacity_gb"], device["disk_capacity_source"] = device_capacity(
+                disk_totals.get(device["id"]), device
+            )
+        c_only = sum(1 for d in printable if d["disk_capacity_source"] == "system_drive")
         return render_template(
             "assets_report.html",
-            devices=[export_device(row) for row in devices],
+            devices=printable,
+            c_only=c_only,
             storage=storage_rows(devices, disks, volumes),
             disk_count=len(disks),
             partition_count=len(volumes),
@@ -2740,6 +2772,7 @@ def create_app():
         disk_groups, disk_totals = group_disks(
             [dict(disk) for disk in disks], [dict(volume) for volume in volumes]
         )
+        disk_capacity, disk_capacity_source = device_capacity(disk_totals, asset)
         maintenance = conn.execute(
             """
             SELECT m.*, t.ref AS ticket_ref, t.subject AS ticket_subject, u.full_name AS author_name
@@ -2794,6 +2827,8 @@ def create_app():
             volumes=volumes,
             disk_groups=disk_groups,
             disk_totals=disk_totals,
+            disk_capacity=disk_capacity,
+            disk_capacity_source=disk_capacity_source,
             maintenance=maintenance,
             maintenance_summary=maintenance_summary(conn, asset_id),
             open_tickets=open_tickets_for(conn, asset),
