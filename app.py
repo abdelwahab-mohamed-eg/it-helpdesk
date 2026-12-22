@@ -1198,7 +1198,10 @@ def filter_summary(echo):
     """The active filters in words, for the header of the printed report."""
     parts = []
     if echo["q"]:
-        parts.append(f"بحث: {echo['q']}")
+        # The term is usually Latin inside an Arabic sentence, so it is wrapped
+        # in a left-to-right isolate: without it the dash and the brackets jump
+        # to the wrong end of the word on the printed sheet.
+        parts.append(f"بحث: \u2066{echo['q']}\u2069")
     if echo["type"] in ASSET_TYPES:
         parts.append(f"النوع: {ASSET_TYPES[echo['type']]}")
     if echo["status"] in ASSET_STATUSES:
