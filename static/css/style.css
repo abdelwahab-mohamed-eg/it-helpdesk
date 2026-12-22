@@ -793,3 +793,8 @@ textarea.form-control { line-height: 1.6; }
   .move-path { flex-wrap: wrap; }
   .return-strip-where { margin-inline-start: 0; }
 }
+
+/* A device that only reported its C: drive: the number is real, but it is not
+   the machine's capacity, so it carries a small mark and a quiet note. */
+.c-mark { color: #b54708; font-size: .72rem; font-weight: 700; vertical-align: super; }
+.meta-note { display: block; color: var(--muted); font-size: .76rem; margin-top: 2px; }
