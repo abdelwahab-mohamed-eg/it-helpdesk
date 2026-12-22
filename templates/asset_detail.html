@@ -40,8 +40,18 @@
           <dt>المعالج</dt><dd>{{ asset['cpu'] or '—' }}</dd>
           <dt>الرام</dt>
           <dd>{% if asset['ram_gb'] %}{{ asset['ram_gb']|round(0)|int }} GB{% else %}—{% endif %}</dd>
-          <dt>مساحة قسم النظام</dt>
-          <dd>{% if asset['disk_gb'] %}{{ asset['disk_gb']|size }}{% else %}—{% endif %}</dd>
+          <dt>إجمالي الهاردات</dt>
+          <dd>
+            {% if disk_capacity %}
+              {{ disk_capacity|size }}
+              {% if disk_capacity_source == 'system_drive' %}
+                <sup class="c-mark" title="مساحة قرص C: بس، الجهاز مابلّغش عن هارداته الفيزيكال">*</sup>
+              {% endif %}
+            {% else %}—{% endif %}
+            {% if disk_capacity_source == 'system_drive' %}
+              <span class="meta-note">مساحة قرص C: بس، الجهاز مابلّغش عن هارداته الفيزيكال</span>
+            {% endif %}
+          </dd>
           <dt>نظام التشغيل</dt><dd>{{ asset['os_name'] or '—' }}</dd>
           <dt>IP</dt><dd class="mono">{{ asset['ip_address'] or '—' }}</dd>
           <dt>MAC Address</dt><dd class="mono">{{ asset['mac_address'] or '—' }}</dd>
