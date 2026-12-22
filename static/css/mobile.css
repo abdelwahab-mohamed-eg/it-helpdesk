@@ -1,0 +1,94 @@
+/* ---------------------------------------------------------------- phones */
+/* Below 820px every table becomes a stack of cards instead of a wide grid
+   that has to be scrolled sideways. mobile-tables.js copies each column's
+   heading onto its cells as data-label, so a cell reads "الحالة: جديدة"
+   instead of a bare value under no heading. Nothing here applies above the
+   breakpoint: the desktop table is untouched. */
+
+@media (max-width: 820px) {
+  /* --- page chrome: nothing may push the page sideways ------------------ */
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .content { padding: 16px 12px 36px; min-width: 0; }
+  .panel, .card, .table-responsive { min-width: 0; }
+  .table-responsive { overflow: visible; }
+  .table-responsive > .table { min-width: 0; }
+  .quick-search { flex: 1 1 100%; max-width: none; min-width: 0; margin-inline-start: 0; }
+  .topbar { gap: 10px; min-width: 0; }
+  .topbar-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; min-width: 0; }
+  .topbar-actions .btn { flex: 0 1 auto; }
+  .filter-bar { grid-template-columns: 1fr; gap: 8px; }
+  .filter-bar > * { min-width: 0; }
+  .stat-grid, .mini-grid, .panel-grid, .detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .page-head { flex-wrap: wrap; gap: 8px; }
+  img { max-width: 100%; height: auto; }
+
+  /* --- tables as cards -------------------------------------------------- */
+  table.table { display: block; width: 100%; border-collapse: separate; border: 0; }
+  table.table > thead { display: none; }
+  table.table > tbody { display: block; }
+
+  table.table > tbody > tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 12px;
+    padding: 12px 14px;
+    margin: 0 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+  table.table > tbody > tr:last-child { margin-bottom: 0; }
+
+  table.table > tbody > tr > td {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    font-size: .88rem;
+    line-height: 1.45;
+    white-space: normal;
+    word-break: break-word;
+  }
+  table.table > tbody > tr > td::before {
+    content: attr(data-label);
+    font-size: .7rem;
+    font-weight: 600;
+    letter-spacing: .01em;
+    color: var(--muted);
+  }
+  /* a cell with nothing in it is noise on a card */
+  table.table > tbody > tr > td:empty { display: none; }
+
+  /* the identifier leads the card, the status sits right under it */
+  table.table > tbody > tr > td.mt-first {
+    grid-column: 1 / -1;
+    order: -2;
+    font-size: 1rem;
+    font-weight: 700;
+  }
+  table.table > tbody > tr > td.mt-first::before { display: none; }
+  table.table > tbody > tr > td.mt-first a { font-weight: 700; }
+  table.table > tbody > tr > td.mt-badge {
+    grid-column: 1 / -1;
+    order: -1;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  table.table > tbody > tr > td.mt-badge::before { font-size: .7rem; }
+  table.table > tbody > tr > td[colspan] { grid-column: 1 / -1; }
+  table.table > tbody > tr > td[colspan]::before { display: none; }
+
+  /* row actions stay reachable without sideways scrolling */
+  table.table > tbody > tr > td .btn,
+  table.table > tbody > tr > td .btn-sm { white-space: nowrap; }
+  table.table > tbody > tr > td.mt-actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  table.table > tbody > tr > td.mt-actions::before { display: none; }
+}
