@@ -265,6 +265,11 @@ ACTIVITY_FIELD_LABELS = {
 MAX_VOLUMES = 16
 MAX_DISKS = 8
 
+# The two themes the app ships. The value lives on the user's row so the choice
+# follows the account and survives a logout, and a browser it never ran in.
+THEMES = ("light", "dark")
+DEFAULT_THEME = "light"
+
 
 # --------------------------------------------------------------------------- #
 # Small helpers
@@ -272,6 +277,28 @@ MAX_DISKS = 8
 def now():
     """Current time without microseconds (the format we store)."""
     return datetime.now().replace(microsecond=0)
+
+
+def saved_theme_of(user):
+    """The theme saved on the account, or None when it never chose one.
+
+    A database created before the theme column existed is migrated at start-up,
+    but a row read from somewhere else may still lack it, so a missing value is
+    read as "no choice yet" rather than raising.
+    """
+    if user is None:
+        return None
+    try:
+        value = user["theme"]
+    except (IndexError, KeyError):
+        return None
+    value = (value or "").strip().lower()
+    return value if value in THEMES else None
+
+
+def theme_of(user):
+    """The theme to render this page in: the saved choice, else light."""
+    return saved_theme_of(user) or DEFAULT_THEME
 
 
 def fmt_dt(value):
@@ -1477,6 +1504,10 @@ def create_app():
             "ROLE_LABELS": ROLE_LABELS,
             "TODAY_ISO": now().date().isoformat(),
             "OPEN_STATUSES": OPEN_STATUSES,
+            # Read once per request, so a page always renders in the theme the
+            # account last saved.
+            "THEME": theme_of(g.user),
+            "THEME_SAVED": saved_theme_of(g.user) is not None,
         }
 
     app.jinja_env.filters["dt"] = fmt_dt
@@ -1509,6 +1540,28 @@ def create_app():
     def logout():
         session.clear()
         return redirect(url_for("login"))
+
+    @app.route("/theme", methods=("POST",))
+    @login_required
+    def set_theme():
+        """Save the account's theme choice.
+
+        It is a column on the user row, not the session, so the choice follows
+        the account: it survives a logout, a cleared cookie and a different
+        browser. The page reloads nothing; the toggle already repainted, and a
+        failed save is retried by the browser's localStorage copy on the next
+        paint.
+        """
+        payload = request.get_json(silent=True) or {}
+        value = (payload.get("theme") or request.form.get("theme") or "")
+        value = value.strip().lower()
+        if value not in THEMES:
+            return jsonify(ok=False, error="bad_theme"), 400
+        conn = db.get_db()
+        if saved_theme_of(g.user) != value:
+            conn.execute("UPDATE users SET theme = ? WHERE id = ?", (value, g.user["id"]))
+            conn.commit()
+        return jsonify(ok=True, theme=value)
 
     # ---------------------------------------------- employee self-service
     # The public request page is open to everyone on the office network, so it

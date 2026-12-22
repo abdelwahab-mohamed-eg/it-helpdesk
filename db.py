@@ -20,7 +20,10 @@ CREATE TABLE IF NOT EXISTS users (
     full_name     TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     role          TEXT NOT NULL CHECK (role IN ('admin', 'technician')),
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    -- The theme this account last chose: 'light' or 'dark'. NULL means the
+    -- account never chose one, and the app falls back to light.
+    theme         TEXT
 );
 
 CREATE TABLE IF NOT EXISTS employees (
@@ -198,6 +201,9 @@ COLUMN_MIGRATIONS = {
         ("phone", "TEXT"),
         ("photo", "TEXT"),
         ("is_active", "INTEGER NOT NULL DEFAULT 1"),
+        # Nullable on purpose: an existing account has no preference yet, and
+        # ADD COLUMN with a constant default would be a rewrite of every row.
+        ("theme", "TEXT"),
     ],
     "employees": [
         ("employee_number", "TEXT"),
